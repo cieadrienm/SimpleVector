@@ -923,16 +923,21 @@ struct UpdateSheet: View {
                 TextButton(title: L("Rechercher à nouveau", "Check Again"), symbol: "arrow.clockwise", compact: true) {
                     updater.checkForUpdates(silent: false)
                 }
+                .accessibilityLabel(L("Rechercher des mises à jour", "Check for updates again"))
                 Spacer()
                 if case .updateAvailable(let rel) = updater.state {
                     Button(L("Plus tard", "Later"), action: close)
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityLabel(L("Fermer sans mettre à jour", "Close without updating"))
                     TextButton(title: L("Mettre à jour et relancer", "Update & Relaunch"), symbol: "arrow.down.circle.fill", prominent: true) {
                         updater.downloadAndInstall(rel)
                     }
                     .keyboardShortcut(.defaultAction)
+                    .accessibilityLabel(L("Installer la version \(rel.version) et relancer", "Install version \(rel.version) and relaunch"))
                 } else {
                     Button(L("Fermer", "Close"), action: close)
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityLabel(L("Fermer la fenêtre de mise à jour", "Close update window"))
                 }
             }
         }
