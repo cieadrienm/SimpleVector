@@ -5,7 +5,7 @@ public final class SimpleVectorMCPServer {
     let apiBase: String
     let version: String
 
-    public init(transport: @escaping Transport, apiBase: String = "http://127.0.0.1:17960", version: String = "0.2.4") {
+    public init(transport: @escaping Transport, apiBase: String = "http://127.0.0.1:17960", version: String = "0.2.5") {
         self.transport = transport
         self.apiBase = apiBase
         self.version = version

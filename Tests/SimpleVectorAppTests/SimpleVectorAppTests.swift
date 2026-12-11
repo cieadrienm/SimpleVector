@@ -36,7 +36,7 @@ struct SimpleVectorAppTests {
             return APIResponse(status: 200, data: Data("{\"ok\":true}".utf8), contentType: "application/json")
         })
         let initResp = mcp.handle(line: "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\"}") ?? ""
-        #expect(initResp.contains("\"version\":\"0.2.4\""))
+        #expect(initResp.contains("\"version\":\"0.2.5\""))
         let listResp = mcp.handle(line: "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}") ?? ""
         #expect(listResp.contains("simplevector_sign"))
         #expect(listResp.contains("simplevector_edit_text"))
