@@ -124,6 +124,7 @@ struct InspectorView: View {
                 .tint(Theme.accent.swiftUI)
                 Text(Format.points(el.style.strokeWidth))
                     .font(.system(size: 10.5, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(Theme.textDim.swiftUI)
                     .frame(width: 44, alignment: .trailing)
             }
@@ -164,6 +165,7 @@ struct InspectorView: View {
                     .tint(Theme.accent.swiftUI)
                     Text(String(format: "%+.0f°", el.rotationDegrees))
                         .font(.system(size: 10.5, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(Theme.text.swiftUI)
                         .frame(width: 42, alignment: .trailing)
                 }
@@ -323,6 +325,7 @@ struct InspectorView: View {
                 .tint(Theme.accent.swiftUI)
                 Text(Format.points(payload.fontSize))
                     .font(.system(size: 10.5, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(Theme.textDim.swiftUI)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -765,6 +768,7 @@ struct InspectorView: View {
             FieldRow(L("Dimensions", "Size"), width: 78) {
                 Text(page.dimensionsLabel)
                     .font(.system(size: 10.5, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(Theme.textDim.swiftUI)
             }
 
@@ -801,6 +805,7 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.plain)
                 .help(L("Aucun / Transparent", "None / Transparent"))
+                .accessibilityLabel(L("Aucune couleur", "No color"))
             }
 
             ForEach(Self.colorSwatches, id: \.0) { hex, name in
@@ -819,6 +824,7 @@ struct InspectorView: View {
                 }
                 .buttonStyle(.plain)
                 .help("\(name) (\(hex))")
+                .accessibilityLabel("\(name) \(hex)")
             }
         }
     }
@@ -830,6 +836,7 @@ struct InspectorView: View {
                 .foregroundStyle(Theme.textFaint.swiftUI)
             Text("\(value)")
                 .font(.system(size: 10.5, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(Theme.text.swiftUI)
         }
         .padding(.horizontal, 7)
@@ -864,6 +871,7 @@ struct InspectorView: View {
             .tint(Theme.accent.swiftUI)
             Text("\(Int(round(el.frame.width))) pt")
                 .font(.system(size: 10.5, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(Theme.text.swiftUI)
                 .frame(width: 42, alignment: .trailing)
         }
@@ -885,7 +893,7 @@ private struct SignatureMiniPreview: View {
                 .scaledToFit()
                 .padding(2)
         } else {
-            Canvas { ctx, size in
+            Canvas(rendersAsynchronously: true) { ctx, size in
                 let rgb = RGBAColor(hex: preset.colorHex) ?? RGBAColor(r: 0.12, g: 0.23, b: 0.54)
                 var path = Path()
                 for stroke in preset.strokes where !stroke.isEmpty {

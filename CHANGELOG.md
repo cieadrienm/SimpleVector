@@ -3,6 +3,19 @@
 La version de SimpleVector vit à un seul endroit : `VERSION` dans `Scripts/bundle.sh` (G110).
 Correctif : `x.y.Z` ; fonction : `x.Y.0` ; rupture : `X.0.0`.
 
+## 0.2.5 — 2026-12-11
+
+- **Composition matricielle SVG complète, tolérance XML & hit-testing en rotation** (`SVGCodec`, `CanvasViewportView`) :
+  - `SVGCodec` : remplacement de la pile `(offset, scale, rotation)` par une vraie matrice `CGAffineTransform` composée de gauche à droite (`matrix`, `translate`, `scale`, `rotate(deg[,cx,cy])`, `skewX`, `skewY`), gestion propre des échelles négatives (`scale(-1, 1)`), bornage de `rx`/`ry` à `min(w,h)/2`, filtrage des primitives de taille nulle, parseur numérique compact sur `<polygon>`/`<polyline>` (`"0,0 20-10 40,0"`) avec emprise exacte (`minSize: 4`), et erreur explicite sur XML invalide sans balise `<svg>`.
+  - `CanvasViewportView.hitTestElement` : rotation inverse du pointeur dans le repère local des éléments tournés pour un clic fidèle sur les tampons, signatures et formes inclinées.
+- **Sécurité PDF, longévité 24 h et cycle de vie réseau** (`PDFCodec`, `VectorOperations`, `VectorController`, `AppModel`, `AppVersion`) :
+  - `PDFCodec` : détection dédiée des PDF protégés par mot de passe (`isLocked`) et garde `isFinite`/`scale > 0` + plafond `8192 px` dans `renderPagePNG` (prévient un crash `NaN` ou OOM).
+  - Bornage des deux piles `undoStack` et `redoStack` (`maxDepth`) dans `VectorDocumentHistory`, plafond `64` entrées sur `assetImageCache`, ajout de `deinit` sur `VectorController` (fermeture HTTP FD & arrêt OSC) et `AppModel` (annulation de `cameraAnimationTask`/`flashTask`), dispatch HTTP concurrent, isolation disque des signatures en mode `persistEnabled == false`, et suppression sans snapshot nul si tous les éléments sélectionnés sont verrouillés.
+  - Nettoyage de `AppVersion.buildDateLabel` sans numéro de build (`date` seule au lieu de `Build · date`).
+- **Ergonomie studio, accessibilité (`G53`), chiffres tabulaires (`G54`) & isolation SwiftUI (`G46`)** (`Components`, `TopBarAndStatusBar`, `SidebarView`, `InspectorView`, `CanvasViewportView`, `SheetsAndManual`) :
+  - Isolation des feuilles rapides (`TopBarZoomReadout`, `StatusBarMessageView`) et `Canvas(rendersAsynchronously: true)` sur les aperçus multipages, vignettes, signatures et icône héroïque.
+  - `.monospacedDigit()` sur l'ensemble des valeurs numériques (zoom, pages, résumés, dimensions, coordonnées, rotation, épaisseurs, corps, ports, version) et `.accessibilityLabel(...)` + `.help(...)` localisés FR/EN sur tous les boutons icône, outils, modes d'affichage, palettes et contrôles compacts ; mise en avant des confirmations flash dans la barre d'état.
+
 ## En cours (post 0.2.4)
 
 - **Parseur SVG complet (`A`/`a`, `T`/`t`, décimales compactes) & sécurité numérique** (`SVGCodec`) :

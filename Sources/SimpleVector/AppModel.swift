@@ -133,7 +133,8 @@ final class AppModel {
     // Viewport camera state (zoom & pan)
     var zoomScale: CGFloat = 1.0
     var panOffset: CGSize = .zero
-    private var cameraAnimationTask: Task<Void, Never>? = nil
+    @ObservationIgnored private nonisolated(unsafe) var cameraAnimationTask: Task<Void, Never>? = nil
+    @ObservationIgnored private nonisolated(unsafe) var flashTask: Task<Void, Never>? = nil
 
     // Inline text editing state on canvas
     var editingTextElementID: UUID? = nil
@@ -181,6 +182,8 @@ final class AppModel {
     }
 
     deinit {
+        cameraAnimationTask?.cancel()
+        flashTask?.cancel()
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
         }
@@ -195,9 +198,11 @@ final class AppModel {
     }
 
     func flash(_ msg: String) {
+        flashTask?.cancel()
         flashMessage = msg
-        Task { @MainActor [weak self] in
+        flashTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(2.8))
+            guard !Task.isCancelled else { return }
             if self?.flashMessage == msg {
                 self?.flashMessage = nil
             }
@@ -464,6 +469,9 @@ final class AppModel {
                 }
                 return event
             case "\u{1b}":
+                if !self.controller.searchQuery.isEmpty {
+                    self.controller.searchQuery = ""
+                }
                 self.controller.selection.removeAll()
                 self.activeTool = .select
                 return nil

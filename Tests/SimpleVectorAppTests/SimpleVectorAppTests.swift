@@ -106,4 +106,48 @@ struct SimpleVectorAppTests {
         let updatedEl = try #require(ctrl.document.pages[0].elements.first)
         #expect(updatedEl.frame.width > 120.0)
     }
+
+    @Test("Canvas hitTestElement respects element rotation and deleteSelectedElements skips locked-only selection")
+    @MainActor
+    func testRotatedHitTestAndLockedDeleteAndBuildDateLabel() throws {
+        // Horizontal bar 200x20 centered at (200, 200), rotated 90 degrees -> now spans x: 190..210, y: 100..300
+        let bar = VectorElement(
+            name: "RotatedBar",
+            kind: .shape(ShapePayload(shapeType: .rectangle)),
+            frame: VectorRect(x: 100, y: 190, width: 200, height: 20),
+            rotationDegrees: 90.0
+        )
+
+        // Point (200, 120) lies inside the rotated vertical bar, NOT inside its unrotated frame (y: 190..210)
+        let hitInsideRotated = CanvasViewportView.hitTestElement(
+            at: VectorPoint(x: 200, y: 120),
+            in: [bar],
+            textOnly: false
+        )
+        #expect(hitInsideRotated?.id == bar.id)
+
+        // Point (120, 200) lies inside the unrotated frame, NOT inside the 90°-rotated vertical bar
+        let hitOutsideRotated = CanvasViewportView.hitTestElement(
+            at: VectorPoint(x: 120, y: 200),
+            in: [bar],
+            textOnly: false
+        )
+        #expect(hitOutsideRotated == nil)
+
+        // Deleting a locked-only selection must not push a no-op undo snapshot
+        let model = AppModel(startServices: false, persistEnabled: false)
+        let ctrl = model.controller
+        var lockedEl = bar
+        lockedEl.locked = true
+        ctrl.document.pages[0].elements = [lockedEl]
+        ctrl.history.clear()
+        ctrl.selection = [lockedEl.id]
+        ctrl.deleteSelectedElements()
+        #expect(ctrl.currentPage.elements.count == 1)
+        #expect(!ctrl.history.canUndo)
+
+        // AppVersion.buildDateLabel with nil build must not emit dangling "Build · "
+        let ver = AppVersion(version: "0.2.5", build: nil, buildDate: "2026-12-11 14:30")
+        #expect(ver.buildDateLabel == "2026-12-11 14:30")
+    }
 }

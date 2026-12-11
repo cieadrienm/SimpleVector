@@ -129,6 +129,9 @@ final class VectorSceneRenderCache {
             removeWhiteBackground: removeWhiteBackground
         ) else { return nil }
         let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
+        if assetImageCache.count >= 64 {
+            assetImageCache.removeAll(keepingCapacity: true)
+        }
         assetImageCache[key] = nsImg
         return nsImg
     }
@@ -994,6 +997,21 @@ struct CanvasViewportView: View {
     }
 
     static func hitTestElement(at pagePt: VectorPoint, in elements: [VectorElement], textOnly: Bool) -> VectorElement? {
+        func localPoint(for el: VectorElement) -> VectorPoint {
+            guard abs(el.rotationDegrees) > 0.01 else { return pagePt }
+            let cx = el.frame.midX
+            let cy = el.frame.midY
+            let rad = -el.rotationDegrees * .pi / 180.0
+            let dx = pagePt.x - cx
+            let dy = pagePt.y - cy
+            let cosR = cos(rad)
+            let sinR = sin(rad)
+            return VectorPoint(
+                x: cx + dx * cosR - dy * sinR,
+                y: cy + dx * sinR + dy * cosR
+            )
+        }
+
         let candidates = elements.reversed().filter { el in
             guard el.visible else { return false }
             if textOnly {
@@ -1002,12 +1020,12 @@ struct CanvasViewportView: View {
             if let clip = el.clipRect, !clip.contains(pagePt, margin: 2.0) {
                 return false
             }
-            return el.frame.contains(pagePt, margin: 3.0)
+            return el.frame.contains(localPoint(for: el), margin: 3.0)
         }
         guard !candidates.isEmpty else { return nil }
 
         // Prefer elements whose tight frame (margin <= 0.5) contains the point
-        let tightCandidates = candidates.filter { $0.frame.contains(pagePt, margin: 0.5) }
+        let tightCandidates = candidates.filter { $0.frame.contains(localPoint(for: $0), margin: 0.5) }
         let pool = tightCandidates.isEmpty ? candidates : tightCandidates
 
         return pool.min { a, b in
@@ -1021,6 +1039,7 @@ struct CanvasViewportView: View {
         HStack(spacing: 10) {
             Text("\(page.title) · \(page.dimensionsLabel)")
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(Theme.textDim.swiftUI)
 
             Divider().frame(height: 11)
@@ -1150,6 +1169,8 @@ private struct InlineTextEditorBar: View {
                     .foregroundStyle(Theme.textDim.swiftUI)
             }
             .buttonStyle(.plain)
+            .help(L("Fermer l'éditeur de texte (Échap)", "Close text editor (Esc)"))
+            .accessibilityLabel(L("Fermer l'éditeur de texte", "Close text editor"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
@@ -1203,6 +1224,7 @@ private struct MultiPageCardView: View {
                 HStack(spacing: 6) {
                     Text(L("PAGE \(pageIndex + 1)", "PAGE \(pageIndex + 1)"))
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(isCurrent ? Theme.background.swiftUI : Theme.accent.swiftUI)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -1229,7 +1251,7 @@ private struct MultiPageCardView: View {
                 ctrl.currentPageIndex = pageIndex
                 model.displayMode = .singlePage
             } label: {
-                Canvas { ctx, size in
+                Canvas(rendersAsynchronously: true) { ctx, size in
                     let geom = PageCanvasGeometry(
                         paneSize: size,
                         pageWidth: page.width,

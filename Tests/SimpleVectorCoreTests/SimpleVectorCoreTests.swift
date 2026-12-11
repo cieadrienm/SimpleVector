@@ -440,4 +440,94 @@ struct SimpleVectorCoreTests {
         #expect(swapScript.contains("mv \"$BACKUP\" \"$DEST\""))
         #expect(!swapScript.contains("rm -rf \"$DEST\""))
     }
+
+    @Test("SVG transform matrix, rotate pivot, left-to-right composition, and negative scale")
+    func testSVGTransformMatrixPivotOrderAndNegativeScale() throws {
+        let svg = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">
+          <g transform="scale(2) translate(50, 0)">
+            <rect id="orderRect" x="10" y="10" width="20" height="10" fill="#111111"/>
+          </g>
+          <rect id="pivotRect" x="90" y="40" width="20" height="20" transform="rotate(90 100 50)" fill="#222222"/>
+          <rect id="matrixRect" x="0" y="0" width="20" height="10" transform="matrix(2 0 0 3 100 50)" fill="#333333"/>
+          <rect id="flippedRect" x="10" y="10" width="40" height="20" transform="translate(200, 0) scale(-1, 1)" fill="#444444"/>
+          <polygon id="compactPoly" points="0,0 20-10 40,0" transform="translate(10, 20)" fill="#555555"/>
+          <rect id="zeroRect" x="5" y="5" width="0" height="20" fill="#666666"/>
+        </svg>
+        """
+        let doc = try SVGCodec.importSVG(string: svg, title: "TransformTest")
+        let page = try #require(doc.pages.first)
+
+        // zeroRect must be skipped; 5 valid elements remain
+        #expect(page.elements.count == 5)
+
+        // 1. scale(2) translate(50, 0): SVG applies translate(50,0) first -> x=60, then scale(2) -> x=120, w=40
+        let orderRect = page.elements[0]
+        #expect(abs(orderRect.frame.x - 120.0) < 0.5)
+        #expect(abs(orderRect.frame.y - 20.0) < 0.5)
+        #expect(abs(orderRect.frame.width - 40.0) < 0.5)
+        #expect(abs(orderRect.frame.height - 20.0) < 0.5)
+
+        // 2. rotate(90 100 50) on rect centered at (100, 50) keeps center at (100, 50) and rotation = 90
+        let pivotRect = page.elements[1]
+        #expect(abs(pivotRect.frame.midX - 100.0) < 0.5)
+        #expect(abs(pivotRect.frame.midY - 50.0) < 0.5)
+        #expect(abs(pivotRect.rotationDegrees - 90.0) < 0.5)
+
+        // 3. matrix(2 0 0 3 100 50) -> x=100, y=50, w=40, h=30
+        let matrixRect = page.elements[2]
+        #expect(abs(matrixRect.frame.x - 100.0) < 0.5)
+        #expect(abs(matrixRect.frame.y - 50.0) < 0.5)
+        #expect(abs(matrixRect.frame.width - 40.0) < 0.5)
+        #expect(abs(matrixRect.frame.height - 30.0) < 0.5)
+
+        // 4. translate(200, 0) scale(-1, 1) on x=10..50 -> reflected x=150..190, positive width=40
+        let flippedRect = page.elements[3]
+        #expect(abs(flippedRect.frame.x - 150.0) < 0.5)
+        #expect(abs(flippedRect.frame.width - 40.0) < 0.5)
+        #expect(abs(flippedRect.frame.height - 20.0) < 0.5)
+
+        // 5. Compact polygon points "0,0 20-10 40,0" translated by (10,20) -> x in [10,50], y in [10,20]
+        let compactPoly = page.elements[4]
+        #expect(abs(compactPoly.frame.minX - 10.0) < 0.5)
+        #expect(abs(compactPoly.frame.maxX - 50.0) < 0.5)
+        #expect(abs(compactPoly.frame.minY - 10.0) < 0.5)
+        #expect(abs(compactPoly.frame.maxY - 20.0) < 0.5)
+
+        // 6. Malformed non-SVG garbage must throw instead of silently returning a blank page
+        var didThrow = false
+        do {
+            _ = try SVGCodec.importSVG(string: "<<<not valid xml at all", title: "Broken")
+        } catch {
+            didThrow = true
+        }
+        #expect(didThrow)
+    }
+
+    @Test("PDFCodec guards renderPagePNG scale bounds and VectorDocumentHistory bounds both stacks")
+    func testPDFRenderScaleGuardAndBoundedHistory() {
+        let page = VectorPage(title: "P1", width: 200, height: 100)
+        #expect(PDFCodec.renderPagePNG(page: page, scale: 0) == nil)
+        #expect(PDFCodec.renderPagePNG(page: page, scale: -2.0) == nil)
+        #expect(PDFCodec.renderPagePNG(page: page, scale: .nan) == nil)
+        #expect(PDFCodec.renderPagePNG(page: page, scale: 1.0) != nil)
+
+        var history = VectorDocumentHistory(maxDepth: 5)
+        var doc = VectorDocument(title: "D0", pages: [page])
+        for i in 1...10 {
+            history.record(doc)
+            doc.title = "D\(i)"
+        }
+        #expect(history.undoStack.count == 5)
+        // Simulate repeated undos beyond cap via manual replay
+        for _ in 0..<5 {
+            if let prev = history.undo(current: doc) { doc = prev }
+        }
+        #expect(history.redoStack.count <= 5)
+        for _ in 0..<5 {
+            if let next = history.redo(current: doc) { doc = next }
+        }
+        #expect(history.undoStack.count <= 5)
+    }
 }

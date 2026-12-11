@@ -24,7 +24,13 @@ public enum SVGCodec {
         parser.delegate = parserDelegate
         parser.shouldProcessNamespaces = false
         parser.shouldReportNamespacePrefixes = false
-        _ = parser.parse()
+        let parsedOK = parser.parse()
+        if !parsedOK, !parserDelegate.sawSVGElement {
+            let reason = parser.parserError?.localizedDescription ?? L("XML invalide.", "Invalid XML.")
+            throw NSError(domain: "SVGCodec", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: L("Fichier SVG invalide : \(reason)", "Invalid SVG file: \(reason)")
+            ])
+        }
 
         let pages = parserDelegate.buildPages()
         return VectorDocument(
@@ -295,6 +301,11 @@ public enum SVGCodec {
     // MARK: - SVG Path `d` Tokenizer & Evaluator
 
     public static func parsePathData(_ d: String, offset: VectorPoint = .zero, scale: VectorPoint = VectorPoint(x: 1, y: 1)) -> [VectorSubpath] {
+        let t = CGAffineTransform(a: CGFloat(scale.x), b: 0, c: 0, d: CGFloat(scale.y), tx: CGFloat(offset.x), ty: CGFloat(offset.y))
+        return parsePathData(d, transform: t)
+    }
+
+    public static func parsePathData(_ d: String, transform: CGAffineTransform) -> [VectorSubpath] {
         let tokens = tokenizePathD(d)
         var subpaths: [VectorSubpath] = []
         var currentPoints: [VectorPoint] = []
@@ -306,7 +317,8 @@ public enum SVGCodec {
         var currentCmd: Character = "M"
 
         func tx(_ p: VectorPoint) -> VectorPoint {
-            VectorPoint(x: p.x * scale.x + offset.x, y: p.y * scale.y + offset.y)
+            let mapped = CGPoint(x: p.x, y: p.y).applying(transform)
+            return VectorPoint(x: Double(mapped.x), y: Double(mapped.y))
         }
 
         func nextDouble() -> Double? {
@@ -614,17 +626,20 @@ public enum SVGCodec {
         }
         return tokens
     }
+    /// Parses compact SVG coordinate/number lists (e.g. `"0,0 20-10 .5.5 1e-2"`).
+    internal static func parseNumberList(_ raw: String) -> [Double] {
+        tokenizePathD(raw).compactMap { tok -> Double? in
+            guard let v = Double(tok), v.isFinite else { return nil }
+            return v
+        }
+    }
 }
 
 // MARK: - XMLParser Delegate
 
 private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
     struct GroupContext {
-        var offsetX: Double = 0
-        var offsetY: Double = 0
-        var scaleX: Double = 1
-        var scaleY: Double = 1
-        var rotationDegrees: Double = 0
+        var transform: CGAffineTransform = .identity
         var clipRect: VectorRect? = nil
         var strokeHex: String? = nil
         var fillHex: String? = nil
@@ -639,6 +654,7 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
     }
 
     let defaultTitle: String
+    var sawSVGElement: Bool = false
     var svgWidth: Double = 595.28
     var svgHeight: Double = 841.89
     var pages: [VectorPage] = []
@@ -664,22 +680,47 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
         return pages
     }
 
-    private func effectiveTransform(for attrs: [String: String]) -> (offset: VectorPoint, scale: VectorPoint, rotation: Double, clip: VectorRect?) {
+    private func effectiveTransform(for attrs: [String: String]) -> (transform: CGAffineTransform, clip: VectorRect?) {
         let g = groupStack.last ?? GroupContext()
-        var ox = g.offsetX
-        var oy = g.offsetY
-        var sx = g.scaleX
-        var sy = g.scaleY
-        var rot = g.rotationDegrees
-        if let transform = attrs["transform"] {
-            let (tx, ty, tsx, tsy, trot) = parseTransform(transform)
-            ox += tx * sx
-            oy += ty * sy
-            sx *= tsx
-            sy *= tsy
-            rot += trot
+        var t = g.transform
+        if let rawTransform = attrs["transform"] {
+            let local = parseTransformMatrix(rawTransform)
+            // SVG applies local transform first, then ancestor group transforms.
+            t = local.concatenating(t)
         }
-        return (VectorPoint(x: ox, y: oy), VectorPoint(x: sx, y: sy), rot, g.clipRect)
+        return (t, g.clipRect)
+    }
+
+    private func decomposeBox(
+        localCenter: VectorPoint,
+        localWidth: Double,
+        localHeight: Double,
+        transform t: CGAffineTransform
+    ) -> (frame: VectorRect, scale: VectorPoint, rotationDegrees: Double) {
+        let mappedCenter = CGPoint(x: localCenter.x, y: localCenter.y).applying(t)
+        let sx = max(1e-6, hypot(Double(t.a), Double(t.b)))
+        let sy = max(1e-6, hypot(Double(t.c), Double(t.d)))
+        let det = Double(t.a) * Double(t.d) - Double(t.b) * Double(t.c)
+        let rawRot: Double
+        if det < 0, Double(t.a) < 0 {
+            rawRot = atan2(-Double(t.b), -Double(t.a)) * 180.0 / .pi
+        } else {
+            rawRot = atan2(Double(t.b), Double(t.a)) * 180.0 / .pi
+        }
+        let rot = abs(rawRot) < 1e-6 ? 0.0 : rawRot
+        let w = abs(localWidth) * sx
+        let h = abs(localHeight) * sy
+        let frame = VectorRect(
+            x: Double(mappedCenter.x) - w * 0.5,
+            y: Double(mappedCenter.y) - h * 0.5,
+            width: w,
+            height: h
+        )
+        return (frame, VectorPoint(x: sx, y: sy), rot)
+    }
+
+    private func transformScale(of t: CGAffineTransform) -> VectorPoint {
+        VectorPoint(x: hypot(Double(t.a), Double(t.b)), y: hypot(Double(t.c), Double(t.d)))
     }
 
     private func applyGroupStyleAttributes(_ attrs: [String: String], to ctx: inout GroupContext) {
@@ -751,9 +792,10 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
 
         switch name {
         case "svg":
+            sawSVGElement = true
             var parsedViewBox: (minX: Double, minY: Double, width: Double, height: Double)? = nil
             if let vb = attrs["viewBox"] ?? attrs["viewbox"] {
-                let nums = vb.split { $0 == " " || $0 == "," }.compactMap { Double($0) }
+                let nums = SVGCodec.parseNumberList(vb)
                 if nums.count == 4, nums[2] > 0, nums[3] > 0 {
                     parsedViewBox = (nums[0], nums[1], nums[2], nums[3])
                 }
@@ -780,30 +822,26 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
                         viewBox: vb,
                         preserveAspectRatio: attrs["preserveAspectRatio"] ?? attrs["preserveaspectratio"]
                     )
-                    ctx.offsetX = ox
-                    ctx.offsetY = oy
-                    ctx.scaleX = sx
-                    ctx.scaleY = sy
+                    ctx.transform = CGAffineTransform(a: CGFloat(sx), b: 0, c: 0, d: CGFloat(sy), tx: CGFloat(ox), ty: CGFloat(oy))
                 }
                 applyGroupStyleAttributes(attrs, to: &ctx)
                 groupStack.append(ctx)
             } else {
                 var ctx = groupStack.last ?? GroupContext()
                 ctx.isPageGroup = false
-                let parentOffX = ctx.offsetX
-                let parentOffY = ctx.offsetY
-                let parentScX = ctx.scaleX
-                let parentScY = ctx.scaleY
+                let parentT = ctx.transform
+                let parentSc = transformScale(of: parentT)
 
                 let rawX = parseDimension(attrs["x"]) ?? 0
                 let rawY = parseDimension(attrs["y"]) ?? 0
-                let rawW = parseDimension(attrs["width"]) ?? (svgWidth / max(1e-6, parentScX))
-                let rawH = parseDimension(attrs["height"]) ?? (svgHeight / max(1e-6, parentScY))
+                let rawW = parseDimension(attrs["width"]) ?? (svgWidth / max(1e-6, parentSc.x))
+                let rawH = parseDimension(attrs["height"]) ?? (svgHeight / max(1e-6, parentSc.y))
+                let origin = CGPoint(x: rawX, y: rawY).applying(parentT)
                 let pageViewport = VectorRect(
-                    x: rawX * parentScX + parentOffX,
-                    y: rawY * parentScY + parentOffY,
-                    width: max(1.0, rawW * parentScX),
-                    height: max(1.0, rawH * parentScY)
+                    x: Double(origin.x),
+                    y: Double(origin.y),
+                    width: max(1.0, rawW * parentSc.x),
+                    height: max(1.0, rawH * parentSc.y)
                 )
                 if attrs["overflow"]?.lowercased() != "visible" {
                     if let existingClip = ctx.clipRect {
@@ -818,13 +856,9 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
                         viewBox: vb,
                         preserveAspectRatio: attrs["preserveAspectRatio"] ?? attrs["preserveaspectratio"]
                     )
-                    ctx.offsetX = ox
-                    ctx.offsetY = oy
-                    ctx.scaleX = sx
-                    ctx.scaleY = sy
+                    ctx.transform = CGAffineTransform(a: CGFloat(sx), b: 0, c: 0, d: CGFloat(sy), tx: CGFloat(ox), ty: CGFloat(oy))
                 } else {
-                    ctx.offsetX = pageViewport.x
-                    ctx.offsetY = pageViewport.y
+                    ctx.transform = CGAffineTransform(translationX: CGFloat(rawX), y: CGFloat(rawY)).concatenating(parentT)
                 }
                 applyGroupStyleAttributes(attrs, to: &ctx)
                 groupStack.append(ctx)
@@ -836,23 +870,15 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
             ctx.isPageGroup = false
             if let pageTitle = attrs["data-page-title"] {
                 ctx.isPageGroup = true
-                ctx.offsetX = 0
-                ctx.offsetY = 0
-                ctx.scaleX = 1
-                ctx.scaleY = 1
-                ctx.rotationDegrees = 0
+                ctx.transform = .identity
                 ctx.clipRect = nil
                 let pw = parseDimension(attrs["data-page-width"]) ?? svgWidth
                 let ph = parseDimension(attrs["data-page-height"]) ?? svgHeight
                 currentPage = VectorPage(title: pageTitle, width: pw, height: ph)
             } else {
                 if let transform = attrs["transform"] {
-                    let (tx, ty, sx, sy, rot) = parseTransform(transform)
-                    ctx.offsetX += tx * ctx.scaleX
-                    ctx.offsetY += ty * ctx.scaleY
-                    ctx.scaleX *= sx
-                    ctx.scaleY *= sy
-                    ctx.rotationDegrees += rot
+                    let local = parseTransformMatrix(transform)
+                    ctx.transform = local.concatenating(ctx.transform)
                 }
                 if attrs["data-role"] == "signature" {
                     ctx.isSignatureGroup = true
@@ -874,21 +900,29 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
                 return
             }
             if groupStack.last?.isStampGroup == true { return }
-            let (off, sc, rot, clip) = effectiveTransform(for: attrs)
-            let x = (parseDimension(attrs["x"]) ?? 0) * sc.x + off.x
-            let y = (parseDimension(attrs["y"]) ?? 0) * sc.y + off.y
-            let w = (parseDimension(attrs["width"]) ?? 60) * sc.x
-            let h = (parseDimension(attrs["height"]) ?? 40) * sc.y
-            let rx = (parseDimension(attrs["rx"]) ?? parseDimension(attrs["ry"]) ?? 0) * sc.x
-            if clip == nil,
-               x <= 0.5 && y <= 0.5 && abs(w - currentPage.width) < 2 && abs(h - currentPage.height) < 2,
+            let rawW = parseDimension(attrs["width"]) ?? 60
+            let rawH = parseDimension(attrs["height"]) ?? 40
+            guard rawW > 1e-6, rawH > 1e-6 else { return }
+            let rawX = parseDimension(attrs["x"]) ?? 0
+            let rawY = parseDimension(attrs["y"]) ?? 0
+            let (t, clip) = effectiveTransform(for: attrs)
+            let (baseFrame, sc, rot) = decomposeBox(
+                localCenter: VectorPoint(x: rawX + rawW * 0.5, y: rawY + rawH * 0.5),
+                localWidth: rawW,
+                localHeight: rawH,
+                transform: t
+            )
+            let rawRX = parseDimension(attrs["rx"]) ?? parseDimension(attrs["ry"]) ?? 0
+            let rx = min(max(0, rawRX) * sc.x, min(baseFrame.width, baseFrame.height) * 0.5)
+            if clip == nil, abs(rot) < 0.01,
+               baseFrame.x <= 0.5 && baseFrame.y <= 0.5 && abs(baseFrame.width - currentPage.width) < 2 && abs(baseFrame.height - currentPage.height) < 2,
                currentPage.elements.isEmpty, let fill = normalizeColor(attrs["fill"]) {
                 currentPage.backgroundColorHex = fill
                 return
             }
             let style = buildStyle(from: attrs, scale: sc, defaultFill: "#111317")
             let shapeType: VectorShapeType = rx > 0.5 ? .roundedRectangle : .rectangle
-            var rectFrame = VectorRect(x: x, y: y, width: w, height: h)
+            var rectFrame = baseFrame
             var rectClip = clip
             if let clip, rx <= 0.5, style.strokeColorHex == nil, abs(rot) < 0.01,
                let clippedFrame = rectFrame.intersecting(clip) {
@@ -906,24 +940,31 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
             currentPage.elements.append(el)
 
         case "circle", "ellipse":
-            let (off, sc, rot, clip) = effectiveTransform(for: attrs)
-            let cx = (parseDimension(attrs["cx"]) ?? 0) * sc.x + off.x
-            let cy = (parseDimension(attrs["cy"]) ?? 0) * sc.y + off.y
-            let rx: Double
-            let ry: Double
+            let rawCX = parseDimension(attrs["cx"]) ?? 0
+            let rawCY = parseDimension(attrs["cy"]) ?? 0
+            let rawRX: Double
+            let rawRY: Double
             if name == "circle" {
                 let r = parseDimension(attrs["r"]) ?? 25
-                rx = r * sc.x
-                ry = r * sc.y
+                rawRX = r
+                rawRY = r
             } else {
-                rx = (parseDimension(attrs["rx"]) ?? 30) * sc.x
-                ry = (parseDimension(attrs["ry"]) ?? 20) * sc.y
+                rawRX = parseDimension(attrs["rx"]) ?? 30
+                rawRY = parseDimension(attrs["ry"]) ?? 20
             }
+            guard rawRX > 1e-6, rawRY > 1e-6 else { return }
+            let (t, clip) = effectiveTransform(for: attrs)
+            let (frame, sc, rot) = decomposeBox(
+                localCenter: VectorPoint(x: rawCX, y: rawCY),
+                localWidth: rawRX * 2,
+                localHeight: rawRY * 2,
+                transform: t
+            )
             let style = buildStyle(from: attrs, scale: sc, defaultFill: nil)
             let el = VectorElement(
                 name: L("Ellipse", "Ellipse"),
                 kind: .shape(ShapePayload(shapeType: .ellipse)),
-                frame: VectorRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2),
+                frame: frame,
                 clipRect: clip,
                 rotationDegrees: rot,
                 style: style
@@ -931,52 +972,63 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
             currentPage.elements.append(el)
 
         case "line":
-            let (off, sc, rot, clip) = effectiveTransform(for: attrs)
-            let x1 = (parseDimension(attrs["x1"]) ?? 0) * sc.x + off.x
-            let y1 = (parseDimension(attrs["y1"]) ?? 0) * sc.y + off.y
-            let x2 = (parseDimension(attrs["x2"]) ?? 80) * sc.x + off.x
-            let y2 = (parseDimension(attrs["y2"]) ?? 80) * sc.y + off.y
-            let pts = [VectorPoint(x: x1, y: y1), VectorPoint(x: x2, y: y2)]
-            let (bounds, norm) = StrokeSmoother.normalizeStrokes([pts])
-            var style = buildStyle(from: attrs, scale: sc, defaultFill: nil)
+            let (t, clip) = effectiveTransform(for: attrs)
+            let p1 = CGPoint(x: parseDimension(attrs["x1"]) ?? 0, y: parseDimension(attrs["y1"]) ?? 0).applying(t)
+            let p2 = CGPoint(x: parseDimension(attrs["x2"]) ?? 80, y: parseDimension(attrs["y2"]) ?? 80).applying(t)
+            let pts = [VectorPoint(x: Double(p1.x), y: Double(p1.y)), VectorPoint(x: Double(p2.x), y: Double(p2.y))]
+            let bounds = VectorRect.bounding(pts, minSize: 4.0)
+            let norm = pts.map { pt in
+                VectorPoint(
+                    x: (pt.x - bounds.x) / max(1.0, bounds.width),
+                    y: (pt.y - bounds.y) / max(1.0, bounds.height)
+                )
+            }
+            var style = buildStyle(from: attrs, scale: transformScale(of: t), defaultFill: nil)
             if style.strokeColorHex == nil { style.strokeColorHex = "#111317" }
             let el = VectorElement(
                 name: L("Ligne", "Line"),
-                kind: .path(PathPayload(subpaths: [VectorSubpath(points: norm[0], isClosed: false)])),
+                kind: .path(PathPayload(subpaths: [VectorSubpath(points: norm, isClosed: false)])),
                 frame: bounds,
                 clipRect: clip,
-                rotationDegrees: rot,
+                rotationDegrees: 0,
                 style: style
             )
             currentPage.elements.append(el)
 
         case "polyline", "polygon":
             guard let rawPts = attrs["points"] else { return }
-            let (off, sc, rot, clip) = effectiveTransform(for: attrs)
-            let coords = rawPts.split { $0 == " " || $0 == "," || $0.isNewline }.compactMap { Double($0) }
+            let (t, clip) = effectiveTransform(for: attrs)
+            let coords = SVGCodec.parseNumberList(rawPts)
             var pts: [VectorPoint] = []
             var i = 0
             while i + 1 < coords.count {
-                pts.append(VectorPoint(x: coords[i] * sc.x + off.x, y: coords[i + 1] * sc.y + off.y))
+                let mapped = CGPoint(x: coords[i], y: coords[i + 1]).applying(t)
+                pts.append(VectorPoint(x: Double(mapped.x), y: Double(mapped.y)))
                 i += 2
             }
             guard pts.count >= 2 else { return }
-            let (bounds, norm) = StrokeSmoother.normalizeStrokes([pts])
-            let style = buildStyle(from: attrs, scale: sc, defaultFill: name == "polygon" ? "#111317" : nil)
+            let bounds = VectorRect.bounding(pts, minSize: 4.0)
+            let norm = pts.map { pt in
+                VectorPoint(
+                    x: (pt.x - bounds.x) / max(1.0, bounds.width),
+                    y: (pt.y - bounds.y) / max(1.0, bounds.height)
+                )
+            }
+            let style = buildStyle(from: attrs, scale: transformScale(of: t), defaultFill: name == "polygon" ? "#111317" : nil)
             let el = VectorElement(
                 name: name == "polygon" ? L("Polygone", "Polygon") : L("Polyligne", "Polyline"),
-                kind: .path(PathPayload(subpaths: [VectorSubpath(points: norm[0], isClosed: name == "polygon")])),
+                kind: .path(PathPayload(subpaths: [VectorSubpath(points: norm, isClosed: name == "polygon")])),
                 frame: bounds,
                 clipRect: clip,
-                rotationDegrees: rot,
+                rotationDegrees: 0,
                 style: style
             )
             currentPage.elements.append(el)
 
         case "path":
             guard let d = attrs["d"], !d.isEmpty else { return }
-            let (off, sc, rot, clip) = effectiveTransform(for: attrs)
-            let rawSubpaths = SVGCodec.parsePathData(d, offset: off, scale: sc)
+            let (t, clip) = effectiveTransform(for: attrs)
+            let rawSubpaths = SVGCodec.parsePathData(d, transform: t)
             let allPoints = rawSubpaths.flatMap(\.points)
             guard !allPoints.isEmpty else { return }
             if groupStack.last?.isSignatureGroup == true {
@@ -997,7 +1049,7 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
                     isClosed: sub.isClosed
                 )
             }
-            var style = buildStyle(from: attrs, scale: sc, defaultFill: nil)
+            var style = buildStyle(from: attrs, scale: transformScale(of: t), defaultFill: nil)
             if style.strokeColorHex == nil && style.fillColorHex == nil {
                 style.strokeColorHex = "#111317"
             }
@@ -1006,7 +1058,7 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
                 kind: .path(PathPayload(subpaths: normSubpaths)),
                 frame: bounds,
                 clipRect: clip,
-                rotationDegrees: rot,
+                rotationDegrees: 0,
                 style: style
             )
             currentPage.elements.append(el)
@@ -1044,10 +1096,14 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
             if attrs["text-transform"]?.lowercased() == "uppercase" {
                 trimmed = trimmed.uppercased()
             }
-            let (off, sc, rot, clip) = effectiveTransform(for: attrs)
+            let (t, clip) = effectiveTransform(for: attrs)
+            let sc = transformScale(of: t)
+            let rot = atan2(Double(t.b), Double(t.a)) * 180.0 / .pi
+            let cleanRot = abs(rot) < 1e-6 ? 0.0 : rot
             let fontSize = max(1.0, (parseDimension(attrs["font-size"]) ?? 14.0) * sc.y)
-            let rawX = (parseDimension(attrs["x"]) ?? 0.0) * sc.x + off.x
-            let rawY = (parseDimension(attrs["y"]) ?? 0.0) * sc.y + off.y
+            let anchorPt = CGPoint(x: parseDimension(attrs["x"]) ?? 0.0, y: parseDimension(attrs["y"]) ?? 0.0).applying(t)
+            let rawX = Double(anchorPt.x)
+            let rawY = Double(anchorPt.y)
             let fwLower = attrs["font-weight"]?.lowercased() ?? ""
             let fwNum = Int(fwLower) ?? 400
             let isBold = fwLower.contains("bold") || fwLower.contains("black") || fwLower.contains("heavy") || fwNum >= 600
@@ -1101,7 +1157,7 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
                 kind: .text(payload),
                 frame: VectorRect(x: boxX, y: rawY - baselineOff, width: estWidth, height: estHeight),
                 clipRect: clip,
-                rotationDegrees: rot,
+                rotationDegrees: cleanRot,
                 style: VectorStyle(strokeColorHex: nil, fillColorHex: fillHex, strokeWidth: 0, opacity: opacity)
             )
             currentPage.elements.append(el)
@@ -1230,38 +1286,81 @@ private final class SVGXMLParserDelegate: NSObject, XMLParserDelegate {
         return Double(cleaned)
     }
 
-    private func parseTransform(_ raw: String) -> (Double, Double, Double, Double, Double) {
-        var tx = 0.0
-        var ty = 0.0
-        var sx = 1.0
-        var sy = 1.0
-        var rot = 0.0
-        if let range = raw.range(of: "translate("),
-           let end = raw[range.upperBound...].firstIndex(of: ")") {
-            let inner = raw[range.upperBound..<end]
-            let nums = inner.split { $0 == "," || $0 == " " }.compactMap { Double($0) }
-            if let first = nums.first {
-                tx = first
-                ty = nums.count > 1 ? nums[1] : 0
+    /// Parses a full SVG transform list left-to-right into a single `CGAffineTransform`.
+    /// Supports `matrix`, `translate`, `scale`, `rotate(deg[,cx,cy])`, `skewX`, and `skewY`.
+    private func parseTransformMatrix(_ raw: String) -> CGAffineTransform {
+        var result = CGAffineTransform.identity
+        var idx = raw.startIndex
+        while idx < raw.endIndex {
+            // Skip whitespace and commas between transform operations
+            while idx < raw.endIndex && (raw[idx].isWhitespace || raw[idx] == ",") {
+                idx = raw.index(after: idx)
             }
-        }
-        if let range = raw.range(of: "scale("),
-           let end = raw[range.upperBound...].firstIndex(of: ")") {
-            let inner = raw[range.upperBound..<end]
-            let nums = inner.split { $0 == "," || $0 == " " }.compactMap { Double($0) }
-            if let first = nums.first {
-                sx = first
-                sy = nums.count > 1 ? nums[1] : first
+            guard idx < raw.endIndex else { break }
+            let nameStart = idx
+            while idx < raw.endIndex && raw[idx].isLetter {
+                idx = raw.index(after: idx)
             }
-        }
-        if let range = raw.range(of: "rotate("),
-           let end = raw[range.upperBound...].firstIndex(of: ")") {
-            let inner = raw[range.upperBound..<end]
-            let nums = inner.split { $0 == "," || $0 == " " }.compactMap { Double($0) }
-            if let first = nums.first {
-                rot = first
+            let fnName = raw[nameStart..<idx].lowercased()
+            while idx < raw.endIndex && raw[idx].isWhitespace {
+                idx = raw.index(after: idx)
             }
+            guard idx < raw.endIndex, raw[idx] == "(" else {
+                if idx < raw.endIndex { idx = raw.index(after: idx) }
+                continue
+            }
+            let argStart = raw.index(after: idx)
+            guard let closeIdx = raw[argStart...].firstIndex(of: ")") else { break }
+            let nums = SVGCodec.parseNumberList(String(raw[argStart..<closeIdx]))
+            idx = raw.index(after: closeIdx)
+
+            var op = CGAffineTransform.identity
+            switch fnName {
+            case "matrix":
+                if nums.count >= 6 {
+                    op = CGAffineTransform(
+                        a: CGFloat(nums[0]), b: CGFloat(nums[1]),
+                        c: CGFloat(nums[2]), d: CGFloat(nums[3]),
+                        tx: CGFloat(nums[4]), ty: CGFloat(nums[5])
+                    )
+                }
+            case "translate":
+                if let tx = nums.first {
+                    let ty = nums.count > 1 ? nums[1] : 0.0
+                    op = CGAffineTransform(translationX: CGFloat(tx), y: CGFloat(ty))
+                }
+            case "scale":
+                if let sx = nums.first {
+                    let sy = nums.count > 1 ? nums[1] : sx
+                    op = CGAffineTransform(scaleX: CGFloat(sx), y: CGFloat(sy))
+                }
+            case "rotate":
+                if let deg = nums.first {
+                    let rad = CGFloat(deg * .pi / 180.0)
+                    if nums.count >= 3 {
+                        let cx = CGFloat(nums[1])
+                        let cy = CGFloat(nums[2])
+                        op = CGAffineTransform(translationX: -cx, y: -cy)
+                            .concatenating(CGAffineTransform(rotationAngle: rad))
+                            .concatenating(CGAffineTransform(translationX: cx, y: cy))
+                    } else {
+                        op = CGAffineTransform(rotationAngle: rad)
+                    }
+                }
+            case "skewx":
+                if let deg = nums.first {
+                    op = CGAffineTransform(a: 1, b: 0, c: CGFloat(tan(deg * .pi / 180.0)), d: 1, tx: 0, ty: 0)
+                }
+            case "skewy":
+                if let deg = nums.first {
+                    op = CGAffineTransform(a: 1, b: CGFloat(tan(deg * .pi / 180.0)), c: 0, d: 1, tx: 0, ty: 0)
+                }
+            default:
+                continue
+            }
+            // In SVG, `transform="A B"` applies B first, then A: p' = (p * B) * A = p * (B.concatenating(A)).
+            result = op.concatenating(result)
         }
-        return (tx, ty, sx, sy, rot)
+        return result
     }
 }

@@ -395,12 +395,18 @@ public struct VectorDocumentHistory: Sendable {
     public mutating func undo(current: VectorDocument) -> VectorDocument? {
         guard let prev = undoStack.popLast() else { return nil }
         redoStack.append(current)
+        if redoStack.count > maxDepth {
+            redoStack.removeFirst(redoStack.count - maxDepth)
+        }
         return prev
     }
 
     public mutating func redo(current: VectorDocument) -> VectorDocument? {
         guard let next = redoStack.popLast() else { return nil }
         undoStack.append(current)
+        if undoStack.count > maxDepth {
+            undoStack.removeFirst(undoStack.count - maxDepth)
+        }
         return next
     }
 

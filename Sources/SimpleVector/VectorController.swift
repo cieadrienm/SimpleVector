@@ -73,9 +73,17 @@ final class VectorController {
         return appSupport.appendingPathComponent("SimpleVector/Stamps", isDirectory: true)
     }
 
-    private(set) var oscServer: OSCUDPServer?
-    private var httpListenFD: Int32 = -1
+    @ObservationIgnored private nonisolated(unsafe) var oscServer: OSCUDPServer?
+    private(set) var oscPort: UInt16 = kSimpleVectorDefaultOSCInPort
+    @ObservationIgnored private nonisolated(unsafe) var httpListenFD: Int32 = -1
     private(set) var httpPort: UInt16 = kSimpleVectorDefaultHTTPPort
+
+    deinit {
+        oscServer?.stop()
+        if httpListenFD >= 0 {
+            Darwin.close(httpListenFD)
+        }
+    }
 
     init(startServices: Bool = true, persistEnabled: Bool = true) {
         self.persistEnabled = persistEnabled
@@ -101,7 +109,9 @@ final class VectorController {
         }
         self.signatures = loadedSignatures
         self.activeSignaturePresetID = loadedSignatures.first?.id ?? UUID()
-        self.reloadSignaturesAndStampsFromDisk()
+        if persistEnabled {
+            self.reloadSignaturesAndStampsFromDisk()
+        }
         self.statusMessage = L(
             "Prêt · Ouvrir un document PDF ou SVG (⌘O) ou dessiner sur la page A4",
             "Ready · Open a PDF or SVG document (⌘O) or draw on the A4 page"
@@ -560,11 +570,15 @@ final class VectorController {
 
     func deleteSelectedElements() {
         guard !selection.isEmpty else { return }
-        let ids = selection
-        perform(L("Sélection supprimée", "Selection deleted")) { doc in
-            VectorOperations.deleteElements(ids: ids, onPage: currentPageIndex, in: &doc)
+        let unlockedIDs = Set(currentPage.elements.filter { selection.contains($0.id) && !$0.locked }.map(\.id))
+        guard !unlockedIDs.isEmpty else {
+            statusMessage = L("Éléments verrouillés — déverrouiller avant suppression", "Elements are locked — unlock before deleting")
+            return
         }
-        selection.removeAll()
+        perform(L("Sélection supprimée", "Selection deleted")) { doc in
+            VectorOperations.deleteElements(ids: unlockedIDs, onPage: currentPageIndex, in: &doc)
+        }
+        selection.subtract(unlockedIDs)
     }
 
     func duplicateSelectedElements() {
@@ -590,6 +604,7 @@ final class VectorController {
         }
         if server.start() {
             self.oscServer = server
+            self.oscPort = server.port
         }
     }
 
@@ -703,9 +718,15 @@ final class VectorController {
                     }
                 }
                 if cfd < 0 { break }
+                guard let controller = self else {
+                    Darwin.close(cfd)
+                    break
+                }
                 var one: Int32 = 1
                 setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-                self?.handleHTTPConnection(cfd)
+                DispatchQueue.global(qos: .userInitiated).async {
+                    controller.handleHTTPConnection(cfd)
+                }
             }
         }
     }
@@ -880,7 +901,7 @@ final class VectorController {
                 "signatureCount": document.signatureCount,
                 "canUndo": history.canUndo,
                 "canRedo": history.canRedo,
-                "oscInPort": Int(oscServer?.port ?? kSimpleVectorDefaultOSCInPort),
+                "oscInPort": Int(oscPort),
                 "apiPort": Int(httpPort),
                 "statusMessage": statusMessage,
             ])

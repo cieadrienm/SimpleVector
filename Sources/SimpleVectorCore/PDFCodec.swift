@@ -16,7 +16,17 @@ public enum PDFCodec {
         // parses attributed strings so PDFKit resolves the exact original fonts instead of falling back to Helvetica.
         PDFEmbeddedFontRegistry.shared.registerFonts(fromPDFData: data)
 
-        guard let pdfDoc = PDFDocument(data: data), pdfDoc.pageCount > 0 else {
+        guard let pdfDoc = PDFDocument(data: data) else {
+            throw NSError(domain: "PDFCodec", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: L("Fichier PDF invalide ou vide.", "Invalid or empty PDF file.")
+            ])
+        }
+        if pdfDoc.isLocked {
+            throw NSError(domain: "PDFCodec", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: L("Ce document PDF est protégé par mot de passe et ne peut pas être ouvert.", "This PDF document is password-protected and cannot be opened.")
+            ])
+        }
+        guard pdfDoc.pageCount > 0 else {
             throw NSError(domain: "PDFCodec", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: L("Fichier PDF invalide ou vide.", "Invalid or empty PDF file.")
             ])
@@ -655,8 +665,14 @@ public enum PDFCodec {
     // MARK: - Render Page to PNG (High-DPI Export & Thumbnailing)
 
     public static func renderPagePNG(page: VectorPage, scale: Double = 2.0) -> Data? {
-        let pixelW = max(16, Int(round(page.width * scale)))
-        let pixelH = max(16, Int(round(page.height * scale)))
+        guard scale.isFinite, scale > 0, page.width.isFinite, page.height.isFinite, page.width > 0, page.height > 0 else {
+            return nil
+        }
+        let maxDim = 8192.0
+        let maxAllowedScale = min(maxDim / max(1.0, page.width), maxDim / max(1.0, page.height))
+        let safeScale = min(scale, maxAllowedScale)
+        let pixelW = max(16, min(Int(maxDim), Int(round(page.width * safeScale))))
+        let pixelH = max(16, min(Int(maxDim), Int(round(page.height * safeScale))))
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
         guard let ctx = CGContext(
             data: nil,
@@ -669,7 +685,7 @@ public enum PDFCodec {
         ) else { return nil }
 
         ctx.translateBy(x: 0, y: CGFloat(pixelH))
-        ctx.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+        ctx.scaleBy(x: CGFloat(safeScale), y: -CGFloat(safeScale))
         renderPage(page, in: ctx)
 
         guard let cgImage = ctx.makeImage() else { return nil }

@@ -117,13 +117,13 @@ struct OSCGuideSheet: View {
                         .foregroundStyle(Theme.textDim.swiftUI)
                 }
                 Spacer()
-                Chip(text: "OSC UDP :\(ctrl.oscServer?.port ?? kSimpleVectorDefaultOSCInPort)", tint: Theme.osc.swiftUI)
+                Chip(text: "OSC UDP :\(ctrl.oscPort)", tint: Theme.osc.swiftUI)
                 Chip(text: "HTTP / MCP :\(ctrl.httpPort)", tint: Theme.tcp.swiftUI)
             }
 
             Rectangle().fill(Theme.separator.swiftUI).frame(height: 1)
 
-            SectionHeader(L("Adresses OSC entrantes (UDP :\(ctrl.oscServer?.port ?? kSimpleVectorDefaultOSCInPort))", "Incoming OSC Addresses (UDP :\(ctrl.oscServer?.port ?? kSimpleVectorDefaultOSCInPort))"))
+            SectionHeader(L("Adresses OSC entrantes (UDP :\(ctrl.oscPort))", "Incoming OSC Addresses (UDP :\(ctrl.oscPort))"))
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Self.oscExamples, id: \.0) { addr, arg, desc in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -240,12 +240,15 @@ struct AboutSheet: View {
                         } label: {
                             Text(copiedVersion ? L("copié", "copied") : AppVersion.current.shortLabel)
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(Theme.background.swiftUI)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill(Theme.accent.swiftUI))
                         }
                         .buttonStyle(.plain)
+                        .help(L("Copier la version et la date de compilation", "Copy version and build date"))
+                        .accessibilityLabel(L("Copier la version", "Copy version"))
                         if !AppVersion.current.buildDateLabel.isEmpty {
                             Text(AppVersion.current.buildDateLabel)
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -259,7 +262,7 @@ struct AboutSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         pill(icon: "doc.richtext", text: "SVG & PDF Multipage", tint: Theme.accent)
-                        pill(icon: "waveform.path", text: "OSC UDP :\(ctrl.oscServer?.port ?? kSimpleVectorDefaultOSCInPort)", tint: Theme.osc)
+                        pill(icon: "waveform.path", text: "OSC UDP :\(ctrl.oscPort)", tint: Theme.osc)
                         pill(icon: "network", text: "HTTP / MCP :\(ctrl.httpPort)", tint: Theme.tcp)
                     }
                     .padding(.top, 2)
@@ -795,7 +798,7 @@ struct PreferencesView: View {
         .background(Theme.panel.swiftUI)
         .preferredColorScheme(.dark)
         .onAppear {
-            oscPortText = "\(model.controller.oscServer?.port ?? kSimpleVectorDefaultOSCInPort)"
+            oscPortText = "\(model.controller.oscPort)"
             httpPortText = "\(model.controller.httpPort)"
         }
     }
@@ -828,6 +831,7 @@ struct UpdateSheet: View {
                         .foregroundStyle(Theme.text.swiftUI)
                     Text(L("Version installée : v\(updater.currentVersion) (build \(updater.currentBuild))", "Installed version: v\(updater.currentVersion) (build \(updater.currentBuild))"))
                         .font(.system(size: 11.5, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(Theme.textDim.swiftUI)
                 }
                 Spacer()

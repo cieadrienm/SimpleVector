@@ -130,6 +130,7 @@ struct IconButton: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .help(helpText)
+        .accessibilityLabel(helpText.isEmpty ? symbol : helpText)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
@@ -190,6 +191,7 @@ struct Chip: View {
     var body: some View {
         Text(text)
             .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .monospacedDigit()
             .foregroundStyle(filled ? Theme.background.swiftUI : tint)
             .padding(.horizontal, 5.5)
             .padding(.vertical, 2)
@@ -236,7 +238,7 @@ struct VectorHeroGraphic: View {
     var size: CGFloat = 120
 
     var body: some View {
-        Canvas { ctx, s in
+        Canvas(rendersAsynchronously: true) { ctx, s in
             let w = s.width
             let h = s.height
 

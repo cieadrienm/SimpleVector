@@ -78,6 +78,7 @@ struct SidebarView: View {
                 SectionHeader(L("Éléments · Page \(ctrl.currentPageIndex + 1)", "Elements · Page \(ctrl.currentPageIndex + 1)")) {
                     Text("\(ctrl.filteredElementsOnCurrentPage.count)")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(Theme.textFaint.swiftUI)
                 }
                 .padding(.horizontal, 10)
@@ -155,6 +156,7 @@ private struct PageThumbnailRow: View {
                     HStack(spacing: 5) {
                         Text("\(pageIndex + 1)")
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(isCurrent ? Theme.background.swiftUI : Theme.textDim.swiftUI)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
@@ -175,6 +177,7 @@ private struct PageThumbnailRow: View {
                         }
                         Text(L("\(page.elements.count) élém.", "\(page.elements.count) elem."))
                             .font(.system(size: 10, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(Theme.textFaint.swiftUI)
                     }
                 }
@@ -189,6 +192,8 @@ private struct PageThumbnailRow: View {
                         .buttonStyle(.plain)
                         .disabled(pageIndex == 0)
                         .foregroundStyle(pageIndex == 0 ? Theme.textFaint.swiftUI : Theme.textDim.swiftUI)
+                        .help(L("Monter la page", "Move page up"))
+                        .accessibilityLabel(L("Monter la page", "Move page up"))
 
                         Button(action: onMoveDown) {
                             Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold))
@@ -196,6 +201,8 @@ private struct PageThumbnailRow: View {
                         .buttonStyle(.plain)
                         .disabled(pageIndex + 1 >= pageCount)
                         .foregroundStyle(pageIndex + 1 >= pageCount ? Theme.textFaint.swiftUI : Theme.textDim.swiftUI)
+                        .help(L("Descendre la page", "Move page down"))
+                        .accessibilityLabel(L("Descendre la page", "Move page down"))
                     }
                 }
             }
@@ -218,7 +225,7 @@ private struct MiniPagePreview: View {
     let page: VectorPage
 
     var body: some View {
-        Canvas { ctx, size in
+        Canvas(rendersAsynchronously: true) { ctx, size in
             let pageBounds = CGRect(origin: .zero, size: size)
             ctx.clip(to: Path(roundedRect: pageBounds, cornerRadius: 3))
             let bg = RGBAColor(hex: page.backgroundColorHex) ?? RGBAColor(r: 1, g: 1, b: 1)
@@ -305,6 +312,7 @@ private struct ElementLayerRow: View {
             }
             .buttonStyle(.plain)
             .help(L("Verrouiller ou déverrouiller l'élément", "Lock or unlock element"))
+            .accessibilityLabel(element.locked ? L("Déverrouiller l'élément", "Unlock element") : L("Verrouiller l'élément", "Lock element"))
 
             Button(action: onToggleVisible) {
                 Image(systemName: element.visible ? "eye" : "eye.slash")
@@ -313,6 +321,7 @@ private struct ElementLayerRow: View {
             }
             .buttonStyle(.plain)
             .help(L("Afficher ou masquer l'élément", "Show or hide element"))
+            .accessibilityLabel(element.visible ? L("Masquer l'élément", "Hide element") : L("Afficher l'élément", "Show element"))
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4.5)

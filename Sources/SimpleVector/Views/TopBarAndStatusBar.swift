@@ -142,6 +142,7 @@ struct TopBar: View {
                 }
                 .buttonStyle(.plain)
                 .help(tool.helpText)
+                .accessibilityLabel(tool.helpText)
             }
         }
         .padding(2)
@@ -183,12 +184,14 @@ struct TopBar: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help(L("Tampons d'approbation et bibliothèque de signatures (K)", "Approval stamps and signature library (K)"))
+        .accessibilityLabel(L("Tampons d'approbation et signatures", "Approval stamps and signatures"))
     }
 
     private var displayModePicker: some View {
         HStack(spacing: 2) {
             ForEach(CanvasDisplayMode.allCases) { mode in
                 let active = model.displayMode == mode
+                let modeHelp = L("Vue \(mode.label) (\(mode.shortcutLabel))", "\(mode.label) view (\(mode.shortcutLabel))")
                 Button {
                     model.displayMode = mode
                 } label: {
@@ -200,7 +203,8 @@ struct TopBar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(L("Vue \(mode.label) (\(mode.shortcutLabel))", "\(mode.label) view (\(mode.shortcutLabel))"))
+                .help(modeHelp)
+                .accessibilityLabel(modeHelp)
             }
         }
         .padding(2)
@@ -216,18 +220,7 @@ struct TopBar: View {
                 model.stepZoom(factor: 0.8)
             }
 
-            Button {
-                model.resetViewAnimated()
-            } label: {
-                Text(Format.percent(model.zoomScale))
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(abs(model.zoomScale - 1.0) < 0.01 && model.panOffset == .zero ? Theme.textDim.swiftUI : Theme.accent.swiftUI)
-                    .frame(width: 44)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.05)))
-            }
-            .buttonStyle(.plain)
-            .help(L("Réinitialiser la vue à 100 % (Z)", "Reset view to 100% (Z)"))
+            TopBarZoomReadout(model: model)
 
             IconButton(
                 symbol: "plus.magnifyingglass",
@@ -278,6 +271,8 @@ struct TopBar: View {
                         .foregroundStyle(Theme.textDim.swiftUI)
                 }
                 .buttonStyle(.plain)
+                .help(L("Effacer le filtre", "Clear filter"))
+                .accessibilityLabel(L("Effacer le filtre", "Clear filter"))
             }
         }
         .padding(.horizontal, 7)
@@ -295,6 +290,53 @@ struct TopBar: View {
     }
 }
 
+/// Isolated leaf subview so 60–120 Hz ProMotion zoom/pan animations never re-diff the entire `TopBar` (`G46`).
+private struct TopBarZoomReadout: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Button {
+            model.resetViewAnimated()
+        } label: {
+            Text(Format.percent(model.zoomScale))
+                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(abs(model.zoomScale - 1.0) < 0.01 && model.panOffset == .zero ? Theme.textDim.swiftUI : Theme.accent.swiftUI)
+                .frame(width: 46)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.05)))
+        }
+        .buttonStyle(.plain)
+        .help(L("Réinitialiser la vue à 100 % (Z)", "Reset view to 100% (Z)"))
+        .accessibilityLabel(L("Réinitialiser le zoom à 100 %", "Reset zoom to 100%"))
+    }
+}
+
+/// Isolated leaf subview for transient flash notifications and status text (`G46`).
+private struct StatusBarMessageView: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        let ctrl = model.controller
+        if let flash = model.flashMessage {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.accent.swiftUI)
+                Text(flash)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.accent.swiftUI)
+                    .lineLimit(1)
+            }
+        } else {
+            Text(ctrl.statusMessage)
+                .font(.system(size: 11))
+                .foregroundStyle(ctrl.lastError != nil ? Theme.danger.swiftUI : Theme.textDim.swiftUI)
+                .lineLimit(1)
+        }
+    }
+}
+
 struct StatusBar: View {
     @Bindable var model: AppModel
 
@@ -308,10 +350,7 @@ struct StatusBar: View {
                     tint: doc.sourceFormat == .pdf ? Theme.tcp.swiftUI : Theme.accent.swiftUI,
                     filled: false
                 )
-                Text(model.flashMessage ?? ctrl.statusMessage)
-                    .font(.system(size: 11))
-                    .foregroundStyle(ctrl.lastError != nil ? Theme.danger.swiftUI : Theme.textDim.swiftUI)
-                    .lineLimit(1)
+                StatusBarMessageView(model: model)
             }
 
             Spacer()
@@ -326,9 +365,11 @@ struct StatusBar: View {
                 .buttonStyle(.plain)
                 .disabled(ctrl.currentPageIndex <= 0)
                 .help(L("Page précédente ([)", "Previous page ([)"))
+                .accessibilityLabel(L("Page précédente", "Previous page"))
 
                 Text(L("Page \(ctrl.currentPageIndex + 1)/\(doc.pages.count)", "Page \(ctrl.currentPageIndex + 1)/\(doc.pages.count)"))
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(Theme.text.swiftUI)
 
                 Button {
@@ -339,32 +380,44 @@ struct StatusBar: View {
                 .buttonStyle(.plain)
                 .disabled(ctrl.currentPageIndex + 1 >= doc.pages.count)
                 .help(L("Page suivante (])", "Next page (])"))
+                .accessibilityLabel(L("Page suivante", "Next page"))
             }
 
             Divider().frame(height: 12)
 
             Text(summaryText)
                 .font(.system(size: 10.5, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(Theme.textFaint.swiftUI)
 
             Divider().frame(height: 12)
 
             HStack(spacing: 12) {
                 Button { model.showOSCGuide = true } label: {
-                    Text(verbatim: "OSC :\(ctrl.oscServer?.port ?? kSimpleVectorDefaultOSCInPort)")
+                    Text(verbatim: "OSC :\(ctrl.oscPort)")
+                        .monospacedDigit()
                         .foregroundStyle(Theme.osc.swiftUI)
                 }
                 .buttonStyle(.plain)
                 .help(L("Guide des commandes OSC, API HTTP et MCP", "OSC Commands, HTTP API, and MCP Guide"))
+                .accessibilityLabel(L("Guide OSC, HTTP et MCP", "OSC, HTTP and MCP Guide"))
 
                 Button { model.showHelp = true } label: { Text(L("? aide", "? help")) }
-                    .buttonStyle(.plain).help(L("Guide d'utilisation (⌘?)", "User Guide (⌘?)"))
+                    .buttonStyle(.plain)
+                    .help(L("Guide d'utilisation (⌘?)", "User Guide (⌘?)"))
+                    .accessibilityLabel(L("Guide d'utilisation", "User Guide"))
                 Button { model.showShortcuts = true } label: { Text(L("⌘/ raccourcis", "⌘/ shortcuts")) }
-                    .buttonStyle(.plain).help(L("Raccourcis clavier (⌘/)", "Keyboard Shortcuts (⌘/)"))
+                    .buttonStyle(.plain)
+                    .help(L("Raccourcis clavier (⌘/)", "Keyboard Shortcuts (⌘/)"))
+                    .accessibilityLabel(L("Raccourcis clavier", "Keyboard Shortcuts"))
                 Button { model.showAbout = true } label: {
-                    Text(AppVersion.current.shortLabel).foregroundStyle(Theme.textDim.swiftUI)
+                    Text(AppVersion.current.shortLabel)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textDim.swiftUI)
                 }
-                .buttonStyle(.plain).help(L("À propos de SimpleVector \(AppVersion.current.description)", "About SimpleVector \(AppVersion.current.description)"))
+                .buttonStyle(.plain)
+                .help(L("À propos de SimpleVector \(AppVersion.current.description)", "About SimpleVector \(AppVersion.current.description)"))
+                .accessibilityLabel(L("À propos de SimpleVector", "About SimpleVector"))
 
                 if let rel = model.updater.availableRelease {
                     Button {
@@ -372,6 +425,7 @@ struct StatusBar: View {
                     } label: {
                         Text(L("↑ MAJ v\(rel.version)", "↑ Update v\(rel.version)"))
                             .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(Theme.background.swiftUI)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
@@ -379,6 +433,7 @@ struct StatusBar: View {
                     }
                     .buttonStyle(.plain)
                     .help(L("Une mise à jour SimpleVector v\(rel.version) est disponible", "SimpleVector v\(rel.version) update is available"))
+                    .accessibilityLabel(L("Mise à jour disponible v\(rel.version)", "Update available v\(rel.version)"))
                 }
             }
             .font(.system(size: 10.5, design: .monospaced))
