@@ -151,7 +151,7 @@ final class AppModel {
     var alert: AlertItem? = nil
     var flashMessage: String? = nil
 
-    private var keyMonitor: Any? = nil
+    @ObservationIgnored nonisolated(unsafe) private var keyMonitor: Any? = nil
 
     init(startServices: Bool = true, persistEnabled: Bool = true) {
         self.persistEnabled = persistEnabled
@@ -162,6 +162,7 @@ final class AppModel {
             bundleID: "net.cieadrienm.simplevector",
             githubRepo: "cieadrienm/SimpleVector",
             currentVersion: AppVersion.current.version,
+            currentBuild: AppVersion.current.build.flatMap(Int.init),
             startAutoCheck: startServices
         )
 
@@ -176,6 +177,12 @@ final class AppModel {
 
         if startServices {
             installKeyboardShortcutMonitor()
+        }
+    }
+
+    deinit {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
         }
     }
 
@@ -386,8 +393,16 @@ final class AppModel {
             if self.hasOpenSheet || self.editingTextElementID != nil {
                 return event
             }
-            if event.window?.firstResponder is NSText {
-                return event
+            if let win = event.window {
+                if win.attachedSheet != nil || win.sheetParent != nil {
+                    return event
+                }
+                if win.identifier?.rawValue.lowercased().contains("settings") == true {
+                    return event
+                }
+                if win.firstResponder is NSText {
+                    return event
+                }
             }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if flags.contains(.command) || flags.contains(.control) || flags.contains(.option) {

@@ -91,7 +91,9 @@ struct SimpleVectorApp: App {
                 .disabled(!ctrl.history.canRedo)
         }
 
-        CommandGroup(replacing: .pasteboard) {
+        CommandGroup(after: .pasteboard) {
+            Divider()
+
             Button(L("Dupliquer la sélection", "Duplicate Selection")) {
                 ctrl.duplicateSelectedElements()
             }
@@ -101,7 +103,6 @@ struct SimpleVectorApp: App {
             Button(L("Supprimer la sélection", "Delete Selection")) {
                 ctrl.deleteSelectedElements()
             }
-            .keyboardShortcut(.delete, modifiers: [])
             .disabled(ctrl.selection.isEmpty)
 
             Divider()

@@ -322,4 +322,122 @@ struct SimpleVectorCoreTests {
         #expect(heading.clipRect == nil)
         #expect(heading.frame.minY < expectedViewport.minY)
     }
+
+    @Test("SVG path parser supports elliptical arcs (A/a), smooth quadratics (T/t), compact decimals, and finite export")
+    func testSVGPathArcsSmoothQuadraticAndCompactTokenizer() throws {
+        let svg = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200">
+          <path id="arc" d="M 20 100 A 60 60 0 0 1 140 100" fill="none" stroke="#111317" stroke-width="2"/>
+          <path id="smoothQuad" d="M 10 100 Q 35 20 60 100 T 110 100" fill="none" stroke="#111317" stroke-width="2"/>
+          <path id="compact" d="M.5.5L10.5.3L20+10" fill="none" stroke="#111317" stroke-width="2"/>
+        </svg>
+        """
+        let doc = try SVGCodec.importSVG(string: svg, title: "ArcTest")
+        let page = try #require(doc.pages.first)
+        let paths = page.elements.compactMap { el -> (VectorElement, PathPayload)? in
+            if case .path(let p) = el.kind { return (el, p) }
+            return nil
+        }
+        #expect(paths.count == 3)
+
+        // Semicircle from (20,100) to (140,100) with r=60 sweeping upward reaches y ≈ 40
+        let arcEl = paths[0].0
+        #expect(abs(arcEl.frame.minX - 20.0) < 2.0)
+        #expect(abs(arcEl.frame.maxX - 140.0) < 2.0)
+        #expect(arcEl.frame.minY < 50.0)
+        #expect(paths[0].1.subpaths[0].points.count >= 6)
+
+        // Smooth quadratic M 10 100 Q 35 20 60 100 T 110 100 extends past x=100 and dips below y=130
+        let quadEl = paths[1].0
+        #expect(quadEl.frame.maxX > 108.0)
+        #expect(quadEl.frame.maxY > 130.0)
+
+        // Compact tokenizer M.5.5L10.5.3L20+10 must reach (20, 10)
+        let compactEl = paths[2].0
+        #expect(abs(compactEl.frame.minX - 0.5) < 0.2)
+        #expect(abs(compactEl.frame.maxX - 20.0) < 0.5)
+        #expect(abs(compactEl.frame.maxY - 10.0) < 0.5)
+
+        // Export must never emit NaN or Inf even if an element carries non-finite coordinates
+        var badDoc = VectorDocument(title: "Bad", pages: [VectorPage(title: "P1", width: 200, height: 200)])
+        badDoc.pages[0].elements.append(VectorElement(
+            name: "Bad",
+            kind: .shape(ShapePayload(shapeType: .rectangle)),
+            frame: VectorRect(x: .nan, y: .infinity, width: 40, height: 20),
+            rotationDegrees: .nan
+        ))
+        let exported = SVGCodec.exportSVG(document: badDoc)
+        #expect(!exported.lowercased().contains("nan"))
+        #expect(!exported.lowercased().contains("inf"))
+    }
+
+    @Test("Page rotation updates rotationDegrees, clipRect, originalPDFRect, and redactedPDFRects reversibly")
+    func testRotatePagePreservesRotationClipAndRedaction() throws {
+        let origFrame = VectorRect(x: 100, y: 150, width: 120, height: 40)
+        let origClip = VectorRect(x: 50, y: 100, width: 300, height: 200)
+        let origRedacted = VectorRect(x: 200, y: 500, width: 80, height: 20)
+        var textPayload = TextPayload(text: "Edited", isPDFExtracted: true)
+        textPayload.originalPDFText = "Original"
+        textPayload.originalPDFRect = origFrame
+
+        let el = VectorElement(
+            name: "Rotated",
+            kind: .text(textPayload),
+            frame: origFrame,
+            clipRect: origClip,
+            rotationDegrees: 15.0
+        )
+        var doc = VectorDocument(
+            title: "RotTest",
+            pages: [VectorPage(title: "P1", width: 600, height: 800, redactedPDFRects: [origRedacted], elements: [el])]
+        )
+
+        VectorOperations.rotatePage(in: &doc, at: 0, clockwise: true)
+        #expect(abs(doc.pages[0].width - 800.0) < 0.01)
+        #expect(abs(doc.pages[0].height - 600.0) < 0.01)
+
+        let rotatedEl = try #require(doc.pages[0].elements.first)
+        #expect(abs(rotatedEl.rotationDegrees - 105.0) < 0.01)
+        let rotClip = try #require(rotatedEl.clipRect)
+        #expect(abs(rotClip.width - origClip.height) < 0.01)
+        #expect(abs(rotClip.height - origClip.width) < 0.01)
+        #expect(abs(doc.pages[0].redactedPDFRects[0].width - origRedacted.height) < 0.01)
+        if case .text(let t) = rotatedEl.kind {
+            let rotOrig = try #require(t.originalPDFRect)
+            #expect(abs(rotOrig.width - origFrame.height) < 0.01)
+        }
+
+        // Rotating back counter-clockwise restores original geometry and angle
+        VectorOperations.rotatePage(in: &doc, at: 0, clockwise: false)
+        let restoredEl = try #require(doc.pages[0].elements.first)
+        #expect(abs(restoredEl.rotationDegrees - 15.0) < 0.01)
+        #expect(abs(restoredEl.frame.x - origFrame.x) < 0.01)
+        #expect(abs(restoredEl.frame.y - origFrame.y) < 0.01)
+        #expect(abs((restoredEl.clipRect?.x ?? -1) - origClip.x) < 0.01)
+        #expect(abs((restoredEl.clipRect?.y ?? -1) - origClip.y) < 0.01)
+        #expect(abs(doc.pages[0].redactedPDFRects[0].x - origRedacted.x) < 0.01)
+        #expect(abs(doc.pages[0].redactedPDFRects[0].y - origRedacted.y) < 0.01)
+    }
+
+    @Test("OSCCodec guards NaN/Inf floats and SimpleUpdater supports SemVer pre-releases and atomic rollback")
+    func testOSCNaNGuardAndUpdaterPreReleaseSemVer() {
+        #expect(OSCCodec.Value.float(.nan).intValue == nil)
+        #expect(OSCCodec.Value.float(.infinity).intValue == nil)
+        #expect(OSCCodec.Value.float(-.infinity).intValue == nil)
+        #expect(OSCCodec.Value.float(.nan).doubleValue == nil)
+        #expect(OSCCodec.Value.float(.nan).boolValue == nil)
+
+        #expect(SimpleUpdater.isNewer(candidateVersion: "1.0.0", thanVersion: "1.0.0-beta.1"))
+        #expect(!SimpleUpdater.isNewer(candidateVersion: "1.0.0-beta.1", thanVersion: "1.0.0"))
+        #expect(SimpleUpdater.isNewer(candidateVersion: "1.0.0-beta.2", thanVersion: "1.0.0-beta.1"))
+        #expect(SimpleUpdater.isNewer(candidateVersion: "1.0.0-rc.1", thanVersion: "1.0.0-beta.9"))
+
+        // Atomic swap script must stage + backup + rollback and avoid destructive rm -rf "$DEST"
+        let swapScript = SimpleUpdater.makeSwapScript()
+        #expect(swapScript.contains("STAGED=\"${DEST}.new\""))
+        #expect(swapScript.contains("BACKUP=\"${DEST}.bak\""))
+        #expect(swapScript.contains("mv \"$BACKUP\" \"$DEST\""))
+        #expect(!swapScript.contains("rm -rf \"$DEST\""))
+    }
 }

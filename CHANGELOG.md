@@ -3,6 +3,26 @@
 La version de SimpleVector vit à un seul endroit : `VERSION` dans `Scripts/bundle.sh` (G110).
 Correctif : `x.y.Z` ; fonction : `x.Y.0` ; rupture : `X.0.0`.
 
+## En cours (post 0.2.4)
+
+- **Parseur SVG complet (`A`/`a`, `T`/`t`, décimales compactes) & sécurité numérique** (`SVGCodec`) :
+  - Ajout du support complet des arcs elliptiques SVG (`A`/`a`, paramétrisation W3C F.6.5) et des quadratiques lissées (`T`/`t`) dans `parsePathData`.
+  - Durcissement du tokenizer `tokenizePathD` pour les coordonnées compactes sans séparateur (`M.5.5`, `20+10`) et garde `isFinite` dans `formatNum` contre les valeurs `NaN`/`Inf`.
+- **Rotation de page cohérente, édition texte & fiabilité HTTP/menu** (`VectorOperations`, `VectorController`, `SimpleVectorApp`, `AppModel`, `CanvasViewportView`) :
+  - `rotatePage` fait désormais tourner `rotationDegrees`, `clipRect`, `originalPDFRect` et `redactedPDFRects` de manière réversible.
+  - Préservation des raccourcis système Copier/Couper/Coller (`CommandGroup(after: .pasteboard)`) et suppression du raccourci `.delete` nu dans le menu qui pouvait intercepter `⌫` dans les champs texte.
+  - Ajout de `deinit` sur `AppModel` (retrait du moniteur `NSEvent`), garde des feuilles modales / fenêtre Réglages et transmission de `currentBuild` à `SimpleUpdater`.
+  - Boucles complètes `recv` (`Content-Length`) et `send` dans le serveur HTTP `/v1`, recalcul de largeur (`updateTextFrameForEditedContent`) sur `POST /v1/text`, mise à jour de `document.title` dans `saveFile`, et clé de cache backdrop PDF par `(page.id, width, height)`.
+- **Polissage UI/UX et conformité bilingue FR/EN** (`InspectorView`, `SidebarView`, `SheetsAndManual`, `Components`, `Theme`, `VectorDocument`, `Snapshot`) :
+  - Correction de la césure `SIGNATU / RES` et du double `+ + Fichier…` dans l'inspecteur ; élargissement de `OSCGuideSheet` (`800 pt`) pour supprimer toute troncature d'exemples OSC et du bloc JSON MCP.
+  - Localisation complète EN/FR des badges (`TEXT`/`STAMP`), presets de format (`A4 Landscape`, `16:9 Stage`), compteurs de page (`elem.`), repères `L`/`W`, virgule décimale FR (`1,5 pt`) et pourcentages (`100 %` / `100%`).
+
+- **Durcissement scène, mise à jour atomique, réseau OSC/HTTP/MCP et mode compact (`1024×680`)** (`SimpleUpdater`, `OSCAndHTTP`, `VectorController`, `SimpleVectorMCPCore`, `TopBarAndStatusBar`, `Snapshot`) :
+  - `SimpleUpdater` : comparaison SemVer 2.0.0 avec pré-versions (`1.0.0 > 1.0.0-beta.1`, `rc > beta`) et bascule atomique `$STAGED`/`$BACKUP` avec restauration automatique (`makeSwapScript()`, variables d'environnement sans interpolation shell).
+  - `OSCCodec` : garde `isFinite` + bornes `Int32` dans `intValue`/`doubleValue`/`boolValue` (corrige un crash fatal sur `NaN`/`Inf`) et plafond de profondeur (`<= 16`) sur les `#bundle` récursifs.
+  - HTTP `/v1` & MCP : ajout de `SO_SNDTIMEO` (`5 s`), garde `isFinite` sur `x`/`y`/`fontSize` pour `/v1/text` et `/v1/sign`, encodage pourcent du paramètre `view` dans `simplevector_snapshot` et version MCP synchronisée (`0.2.4`).
+  - `TopBar` adaptative (`GeometryReader`) : bascule automatique en icônes seules avec infobulles complètes sous `1340 pt` et champ de recherche compact sous `1120 pt`, validée sur la vue `--view compact` (`1024×680`, FR et EN).
+
 ## 0.2.4 — 2026-11-08
 
 - **Cadrage fidèle des documents SVG complexes (`viewBox` racine, `<svg>` imbriqués, découpe de viewport et attributs CSS/typographiques)** (`SVGCodec`, `VectorDocument`, `PDFCodec`, `CanvasViewportView`, `SidebarView`) :

@@ -29,12 +29,81 @@ struct SimpleVectorAppTests {
         model.clearRecentURLs()
         #expect(model.recentURLs.isEmpty)
 
-        // Verify MCP Server tool listing
-        let mcp = SimpleVectorMCPServer(transport: { _, _, _ in
-            APIResponse(status: 200, data: Data("{\"ok\":true}".utf8), contentType: "application/json")
+        // Verify MCP Server tool listing, JSON-RPC error codes, and URL-encoded snapshot query
+        var lastPath = ""
+        let mcp = SimpleVectorMCPServer(transport: { _, path, _ in
+            lastPath = path
+            return APIResponse(status: 200, data: Data("{\"ok\":true}".utf8), contentType: "application/json")
         })
+        let initResp = mcp.handle(line: "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\"}") ?? ""
+        #expect(initResp.contains("\"version\":\"0.2.4\""))
         let listResp = mcp.handle(line: "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}") ?? ""
         #expect(listResp.contains("simplevector_sign"))
         #expect(listResp.contains("simplevector_edit_text"))
+        let parseErr = mcp.handle(line: "{not-json") ?? ""
+        #expect(parseErr.contains("-32700"))
+        let unknownMethod = mcp.handle(line: "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"nope\"}") ?? ""
+        #expect(unknownMethod.contains("-32601"))
+        let unknownTool = mcp.handle(line: "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"missing_tool\"}}") ?? ""
+        #expect(unknownTool.contains("-32602"))
+        _ = mcp.handle(line: "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"simplevector_snapshot\",\"arguments\":{\"view\":\"compact view\"}}}")
+        #expect(lastPath == "/v1/snapshot.png?view=compact%20view")
+    }
+
+    @Test("saveFile updates document title and English localization has no French leaks")
+    @MainActor
+    func testSaveFileUpdatesTitleAndEnglishLocalization() throws {
+        let model = AppModel(startServices: false, persistEnabled: false)
+        let ctrl = model.controller
+        ctrl.document.title = "OldTitle"
+
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SimpleVectorRenamed_\(UUID().uuidString).svg")
+        defer { try? FileManager.default.removeItem(at: outURL) }
+
+        try ctrl.saveFile(to: outURL)
+        #expect(ctrl.document.title == outURL.deletingPathExtension().lastPathComponent)
+
+        let previousLang = Localization.current
+        defer { Localization.current = previousLang }
+        Localization.current = .en
+
+        let textEl = VectorElement(name: "T", kind: .text(TextPayload(text: "Hello")), frame: VectorRect(x: 0, y: 0, width: 50, height: 14))
+        let stampEl = VectorElement(name: "S", kind: .stamp(StampPayload(stampKind: .approved, title: "OK")), frame: VectorRect(x: 0, y: 0, width: 50, height: 30))
+        #expect(textEl.typeBadge == "TEXT")
+        #expect(stampEl.typeBadge == "STAMP")
+        #expect(PageFormatPreset.a4Landscape.shortLabel == "A4 Landscape")
+        #expect(PageFormatPreset.stage16x9.shortLabel == "16:9 Stage")
+        #expect(Format.percent(1.0) == "100%")
+        #expect(Format.points(1.5) == "1.5 pt")
+
+        Localization.current = .fr
+        #expect(Format.percent(1.0) == "100 %")
+        #expect(Format.points(1.5) == "1,5 pt")
+
+        Localization.current = .en
+        var dupDoc = VectorDocument(title: "Doc", pages: [VectorPage(title: "Page 1")])
+        _ = VectorOperations.duplicatePage(in: &dupDoc, at: 0)
+        #expect(dupDoc.pages[1].title.contains("(copy)"))
+
+        // Verify HTTP POST /v1/text expands text frame width via updateTextFrameForEditedContent
+        var pdfTextPayload = TextPayload(text: "Court", fontFamily: "Helvetica Neue", fontSize: 12.0, isPDFExtracted: true)
+        pdfTextPayload.originalPDFText = "Court"
+        pdfTextPayload.originalPDFRect = VectorRect(x: 50, y: 80, width: 42, height: 14)
+        let pdfTextEl = VectorElement(
+            name: "Court",
+            kind: .text(pdfTextPayload),
+            frame: VectorRect(x: 50, y: 80, width: 42, height: 14)
+        )
+        ctrl.document = VectorDocument(title: "HTTPText", pages: [VectorPage(title: "P1", elements: [pdfTextEl])])
+        ctrl.currentPageIndex = 0
+        let resp = ctrl.handleHTTPRequestForTesting(
+            method: "POST",
+            path: "/v1/text",
+            args: ["page": 1, "match": "Court", "text": "Texte beaucoup plus long remplaçant l'original"]
+        )
+        #expect(resp.status == 200)
+        let updatedEl = try #require(ctrl.document.pages[0].elements.first)
+        #expect(updatedEl.frame.width > 120.0)
     }
 }

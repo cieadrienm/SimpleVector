@@ -255,11 +255,13 @@ final class VectorController {
             try data.write(to: url, options: .atomic)
             document.fileURL = url
             document.sourceFormat = .pdf
+            document.title = url.deletingPathExtension().lastPathComponent
         case .svg:
             let svgText = SVGCodec.exportSVG(document: document)
             try Data(svgText.utf8).write(to: url, options: .atomic)
             document.fileURL = url
             document.sourceFormat = .svg
+            document.title = url.deletingPathExtension().lastPathComponent
         case .png:
             guard let pngData = PDFCodec.renderPagePNG(page: currentPage, scale: 2.0) else {
                 throw NSError(domain: "SimpleVector", code: 10, userInfo: [
@@ -722,10 +724,44 @@ final class VectorController {
 
     nonisolated private func handleHTTPConnection(_ fd: Int32) {
         defer { Darwin.close(fd) }
-        var buf = [UInt8](repeating: 0, count: 32768)
-        let n = Darwin.recv(fd, &buf, buf.count, 0)
-        guard n > 0 else { return }
-        let requestText = String(decoding: buf[0..<n], as: UTF8.self)
+        var tv = timeval(tv_sec: 2, tv_usec: 0)
+        _ = withUnsafePointer(to: &tv) { ptr in
+            Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+        var sendTV = timeval(tv_sec: 5, tv_usec: 0)
+        _ = withUnsafePointer(to: &sendTV) { ptr in
+            Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, ptr, socklen_t(MemoryLayout<timeval>.size))
+        }
+
+        // Loop recv until HTTP headers + full Content-Length body have arrived (handles split TCP packets).
+        var rawRequest = Data()
+        var buf = [UInt8](repeating: 0, count: 16384)
+        let maxRequestBytes = 16 * 1024 * 1024
+        let headerSep = Data("\r\n\r\n".utf8)
+        var headerEndOffset: Int? = nil
+        var expectedBodyBytes: Int = 0
+
+        while rawRequest.count < maxRequestBytes {
+            let n = Darwin.recv(fd, &buf, buf.count, 0)
+            if n <= 0 { break }
+            rawRequest.append(contentsOf: buf[0..<n])
+            if headerEndOffset == nil, let sepRange = rawRequest.range(of: headerSep) {
+                headerEndOffset = sepRange.upperBound
+                let headerText = String(decoding: rawRequest[..<sepRange.lowerBound], as: UTF8.self)
+                for line in headerText.split(whereSeparator: \.isNewline) {
+                    let parts = line.split(separator: ":", maxSplits: 1)
+                    if parts.count == 2 && parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "content-length" {
+                        expectedBodyBytes = max(0, Int(parts[1].trimmingCharacters(in: .whitespaces)) ?? 0)
+                    }
+                }
+            }
+            if let endOff = headerEndOffset, rawRequest.count - endOff >= expectedBodyBytes {
+                break
+            }
+        }
+        guard !rawRequest.isEmpty else { return }
+
+        let requestText = String(decoding: rawRequest, as: UTF8.self)
         let firstLine = requestText.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let tokens = firstLine.split(separator: " ").map(String.init)
         guard tokens.count >= 2 else { return }
@@ -736,10 +772,9 @@ final class VectorController {
         let query = pathParts.count > 1 ? String(pathParts[1]) : ""
 
         var jsonArgs: [String: Any] = [:]
-        if let bodyRange = requestText.range(of: "\r\n\r\n") {
-            let bodyStr = String(requestText[bodyRange.upperBound...])
-            if let data = bodyStr.data(using: .utf8),
-               let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+        if let endOff = headerEndOffset, endOff < rawRequest.count {
+            let bodyData = rawRequest[endOff..<rawRequest.count]
+            if let parsed = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] {
                 jsonArgs = parsed
             }
         }
@@ -768,12 +803,51 @@ final class VectorController {
         let body = box.get()
         let code = statusBox.get()
         let ctype = contentTypeBox.get()
-        let header = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Bad Request")\r\nContent-Type: \(ctype)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        let reason: String
+        switch code {
+        case 200: reason = "OK"
+        case 404: reason = "Not Found"
+        case 500: reason = "Internal Server Error"
+        default: reason = "Bad Request"
+        }
+        let header = "HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(ctype)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         var response = Data(header.utf8)
         response.append(body)
-        _ = response.withUnsafeBytes { ptr in
-            Darwin.send(fd, ptr.baseAddress!, response.count, 0)
+
+        // Write loop so large PNG snapshots / SVGs are never truncated on partial send().
+        response.withUnsafeBytes { ptr in
+            guard let base = ptr.baseAddress else { return }
+            var totalSent = 0
+            while totalSent < response.count {
+                let sent = Darwin.send(fd, base.advanced(by: totalSent), response.count - totalSent, 0)
+                if sent <= 0 {
+                    if errno == EINTR { continue }
+                    break
+                }
+                totalSent += sent
+            }
         }
+    }
+
+    internal func handleHTTPRequestForTesting(
+        method: String,
+        path: String,
+        query: String = "",
+        args: [String: Any] = [:]
+    ) -> (status: Int, contentType: String, body: Data) {
+        let box = LockBox<Data>(Data("{\"ok\":true}".utf8))
+        let statusBox = LockBox<Int>(200)
+        let contentTypeBox = LockBox<String>("application/json; charset=utf-8")
+        dispatchHTTPRequest(
+            method: method,
+            path: path,
+            query: query,
+            args: args,
+            box: box,
+            statusBox: statusBox,
+            contentTypeBox: contentTypeBox
+        )
+        return (statusBox.get(), contentTypeBox.get(), box.get())
     }
 
     private func dispatchHTTPRequest(
@@ -934,11 +1008,12 @@ final class VectorController {
                     }
                 }
                 if let id = matchedID {
-                    perform("HTTP · Texte modifié") { doc in
+                    perform(L("HTTP · Texte modifié", "HTTP · Text updated")) { doc in
                         VectorOperations.updateElement(id: id, onPage: pageIdx, in: &doc) { el in
                             if case .text(var t) = el.kind {
                                 t.text = newText
                                 el.kind = .text(t)
+                                PDFCodec.updateTextFrameForEditedContent(&el)
                             }
                         }
                     }
@@ -946,11 +1021,14 @@ final class VectorController {
                     return
                 }
             }
-            let x = (args["x"] as? Double) ?? 72.0
-            let y = (args["y"] as? Double) ?? 120.0
-            let fontSize = (args["fontSize"] as? Double) ?? 15.0
+            let rawX = (args["x"] as? Double) ?? 72.0
+            let rawY = (args["y"] as? Double) ?? 120.0
+            let rawFontSize = (args["fontSize"] as? Double) ?? 15.0
+            let x = rawX.isFinite ? rawX : 72.0
+            let y = rawY.isFinite ? rawY : 120.0
+            let fontSize = rawFontSize.isFinite ? max(1.0, min(500.0, rawFontSize)) : 15.0
             let el = VectorOperations.makeTextElement(text: newText, at: VectorPoint(x: x, y: y), fontSize: fontSize)
-            perform("HTTP · Texte ajouté") { doc in
+            perform(L("HTTP · Texte ajouté", "HTTP · Text added")) { doc in
                 VectorOperations.addElement(el, toPage: pageIdx, in: &doc)
             }
             writeJSON(["ok": true, "createdElementID": el.id.uuidString])
@@ -963,8 +1041,12 @@ final class VectorController {
                 return
             }
             let signer = (args["signer"] as? String) ?? activeSignaturePreset.signerName
-            let x = (args["x"] as? Double) ?? (document.pages[pageIdx].width * 0.68)
-            let y = (args["y"] as? Double) ?? (document.pages[pageIdx].height * 0.82)
+            let defaultX = document.pages[pageIdx].width * 0.68
+            let defaultY = document.pages[pageIdx].height * 0.82
+            let rawX = (args["x"] as? Double) ?? defaultX
+            let rawY = (args["y"] as? Double) ?? defaultY
+            let x = rawX.isFinite ? rawX : defaultX
+            let y = rawY.isFinite ? rawY : defaultY
             let preset = SignaturePreset(
                 title: signer.isEmpty ? L("Signature", "Signature") : signer,
                 signerName: signer,
@@ -973,7 +1055,7 @@ final class VectorController {
                 strokes: SignaturePreset.calligraphicStrokes(seed: max(1, signer.count))
             )
             let sigEl = VectorOperations.makeSignatureElement(preset: preset, at: VectorPoint(x: x, y: y), includeDate: true)
-            perform("HTTP · Signature \(signer)") { doc in
+            perform(L("HTTP · Signature \(signer)", "HTTP · Signature \(signer)")) { doc in
                 VectorOperations.addElement(sigEl, toPage: pageIdx, in: &doc)
                 if let stampRaw = args["stamp"] as? String, let kind = VectorStampKind(rawValue: stampRaw) {
                     let stEl = VectorOperations.makeStampElement(kind: kind, at: VectorPoint(x: max(100, x - 210), y: y))

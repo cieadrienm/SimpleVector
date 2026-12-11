@@ -278,6 +278,7 @@ public enum SVGCodec {
     }
 
     public static func formatNum(_ v: Double) -> String {
+        guard v.isFinite else { return "0" }
         if abs(v.rounded() - v) < 0.005 {
             return "\(Int(v.rounded()))"
         }
@@ -299,7 +300,8 @@ public enum SVGCodec {
         var currentPoints: [VectorPoint] = []
         var cur = VectorPoint.zero
         var startPt = VectorPoint.zero
-        var lastControl: VectorPoint? = nil
+        var lastCubicControl: VectorPoint? = nil
+        var lastQuadControl: VectorPoint? = nil
         var idx = 0
         var currentCmd: Character = "M"
 
@@ -308,7 +310,7 @@ public enum SVGCodec {
         }
 
         func nextDouble() -> Double? {
-            guard idx < tokens.count, let v = Double(tokens[idx]) else { return nil }
+            guard idx < tokens.count, let v = Double(tokens[idx]), v.isFinite else { return nil }
             idx += 1
             return v
         }
@@ -324,7 +326,8 @@ public enum SVGCodec {
                         currentPoints.removeAll()
                     }
                     cur = startPt
-                    lastControl = nil
+                    lastCubicControl = nil
+                    lastQuadControl = nil
                     continue
                 }
             }
@@ -340,7 +343,8 @@ public enum SVGCodec {
                 startPt = cur
                 currentPoints.append(tx(cur))
                 currentCmd = "L"
-                lastControl = nil
+                lastCubicControl = nil
+                lastQuadControl = nil
             case "m":
                 guard let dx = nextDouble(), let dy = nextDouble() else { idx += 1; break }
                 if !currentPoints.isEmpty {
@@ -351,37 +355,44 @@ public enum SVGCodec {
                 startPt = cur
                 currentPoints.append(tx(cur))
                 currentCmd = "l"
-                lastControl = nil
+                lastCubicControl = nil
+                lastQuadControl = nil
             case "L":
                 guard let x = nextDouble(), let y = nextDouble() else { idx += 1; break }
                 cur = VectorPoint(x: x, y: y)
                 currentPoints.append(tx(cur))
-                lastControl = nil
+                lastCubicControl = nil
+                lastQuadControl = nil
             case "l":
                 guard let dx = nextDouble(), let dy = nextDouble() else { idx += 1; break }
                 cur = VectorPoint(x: cur.x + dx, y: cur.y + dy)
                 currentPoints.append(tx(cur))
-                lastControl = nil
+                lastCubicControl = nil
+                lastQuadControl = nil
             case "H":
                 guard let x = nextDouble() else { idx += 1; break }
                 cur = VectorPoint(x: x, y: cur.y)
                 currentPoints.append(tx(cur))
-                lastControl = nil
+                lastCubicControl = nil
+                lastQuadControl = nil
             case "h":
                 guard let dx = nextDouble() else { idx += 1; break }
                 cur = VectorPoint(x: cur.x + dx, y: cur.y)
                 currentPoints.append(tx(cur))
-                lastControl = nil
+                lastCubicControl = nil
+                lastQuadControl = nil
             case "V":
                 guard let y = nextDouble() else { idx += 1; break }
                 cur = VectorPoint(x: cur.x, y: y)
                 currentPoints.append(tx(cur))
-                lastControl = nil
+                lastCubicControl = nil
+                lastQuadControl = nil
             case "v":
                 guard let dy = nextDouble() else { idx += 1; break }
                 cur = VectorPoint(x: cur.x, y: cur.y + dy)
                 currentPoints.append(tx(cur))
-                lastControl = nil
+                lastCubicControl = nil
+                lastQuadControl = nil
             case "C", "c":
                 let rel = (currentCmd == "c")
                 guard let x1 = nextDouble(), let y1 = nextDouble(),
@@ -392,13 +403,14 @@ public enum SVGCodec {
                 let end = rel ? VectorPoint(x: cur.x + x, y: cur.y + y) : VectorPoint(x: x, y: y)
                 sampleCubic(from: cur, c1: c1, c2: c2, to: end, steps: 10).forEach { currentPoints.append(tx($0)) }
                 cur = end
-                lastControl = c2
+                lastCubicControl = c2
+                lastQuadControl = nil
             case "S", "s":
                 let rel = (currentCmd == "s")
                 guard let x2 = nextDouble(), let y2 = nextDouble(),
                       let x = nextDouble(), let y = nextDouble() else { idx += 1; break }
                 let c1: VectorPoint
-                if let lc = lastControl {
+                if let lc = lastCubicControl {
                     c1 = VectorPoint(x: 2 * cur.x - lc.x, y: 2 * cur.y - lc.y)
                 } else {
                     c1 = cur
@@ -407,22 +419,51 @@ public enum SVGCodec {
                 let end = rel ? VectorPoint(x: cur.x + x, y: cur.y + y) : VectorPoint(x: x, y: y)
                 sampleCubic(from: cur, c1: c1, c2: c2, to: end, steps: 10).forEach { currentPoints.append(tx($0)) }
                 cur = end
-                lastControl = c2
+                lastCubicControl = c2
+                lastQuadControl = nil
             case "Q", "q":
                 let rel = (currentCmd == "q")
                 guard let x1 = nextDouble(), let y1 = nextDouble(),
                       let x = nextDouble(), let y = nextDouble() else { idx += 1; break }
                 let c1 = rel ? VectorPoint(x: cur.x + x1, y: cur.y + y1) : VectorPoint(x: x1, y: y1)
                 let end = rel ? VectorPoint(x: cur.x + x, y: cur.y + y) : VectorPoint(x: x, y: y)
-                for step in 1...8 {
-                    let t = Double(step) / 8.0
-                    let mt = 1.0 - t
-                    let px = mt * mt * cur.x + 2 * mt * t * c1.x + t * t * end.x
-                    let py = mt * mt * cur.y + 2 * mt * t * c1.y + t * t * end.y
-                    currentPoints.append(tx(VectorPoint(x: px, y: py)))
-                }
+                sampleQuadratic(from: cur, control: c1, to: end, steps: 8).forEach { currentPoints.append(tx($0)) }
                 cur = end
-                lastControl = c1
+                lastQuadControl = c1
+                lastCubicControl = nil
+            case "T", "t":
+                let rel = (currentCmd == "t")
+                guard let x = nextDouble(), let y = nextDouble() else { idx += 1; break }
+                let c1: VectorPoint
+                if let lq = lastQuadControl {
+                    c1 = VectorPoint(x: 2 * cur.x - lq.x, y: 2 * cur.y - lq.y)
+                } else {
+                    c1 = cur
+                }
+                let end = rel ? VectorPoint(x: cur.x + x, y: cur.y + y) : VectorPoint(x: x, y: y)
+                sampleQuadratic(from: cur, control: c1, to: end, steps: 8).forEach { currentPoints.append(tx($0)) }
+                cur = end
+                lastQuadControl = c1
+                lastCubicControl = nil
+            case "A", "a":
+                let rel = (currentCmd == "a")
+                guard let rx = nextDouble(), let ry = nextDouble(),
+                      let xAxisRotation = nextDouble(),
+                      let largeArc = nextDouble(), let sweep = nextDouble(),
+                      let x = nextDouble(), let y = nextDouble() else { idx += 1; break }
+                let end = rel ? VectorPoint(x: cur.x + x, y: cur.y + y) : VectorPoint(x: x, y: y)
+                sampleEllipticalArc(
+                    from: cur,
+                    to: end,
+                    rx: abs(rx),
+                    ry: abs(ry),
+                    xAxisRotationDegrees: xAxisRotation,
+                    largeArc: largeArc != 0,
+                    sweep: sweep != 0
+                ).forEach { currentPoints.append(tx($0)) }
+                cur = end
+                lastCubicControl = nil
+                lastQuadControl = nil
             default:
                 idx += 1
             }
@@ -431,6 +472,98 @@ public enum SVGCodec {
             subpaths.append(VectorSubpath(points: currentPoints, isClosed: false))
         }
         return subpaths
+    }
+
+    private static func sampleQuadratic(from p0: VectorPoint, control c1: VectorPoint, to p2: VectorPoint, steps: Int) -> [VectorPoint] {
+        var out: [VectorPoint] = []
+        let n = max(2, steps)
+        for s in 1...n {
+            let t = Double(s) / Double(n)
+            let mt = 1.0 - t
+            let x = mt * mt * p0.x + 2 * mt * t * c1.x + t * t * p2.x
+            let y = mt * mt * p0.y + 2 * mt * t * c1.y + t * t * p2.y
+            out.append(VectorPoint(x: x, y: y))
+        }
+        return out
+    }
+
+    /// W3C SVG 1.1 F.6.5 endpoint-to-center elliptical arc parameterization.
+    private static func sampleEllipticalArc(
+        from p1: VectorPoint,
+        to p2: VectorPoint,
+        rx rawRX: Double,
+        ry rawRY: Double,
+        xAxisRotationDegrees: Double,
+        largeArc: Bool,
+        sweep: Bool
+    ) -> [VectorPoint] {
+        if hypot(p2.x - p1.x, p2.y - p1.y) < 1e-6 { return [] }
+        if rawRX < 1e-6 || rawRY < 1e-6 { return [p2] }
+
+        let phi = xAxisRotationDegrees * .pi / 180.0
+        let cosPhi = cos(phi)
+        let sinPhi = sin(phi)
+
+        let dx2 = (p1.x - p2.x) * 0.5
+        let dy2 = (p1.y - p2.y) * 0.5
+        let x1p = cosPhi * dx2 + sinPhi * dy2
+        let y1p = -sinPhi * dx2 + cosPhi * dy2
+
+        var rx = rawRX
+        var ry = rawRY
+        let lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+        if lambda > 1.0 {
+            let root = sqrt(lambda)
+            rx *= root
+            ry *= root
+        }
+
+        let rx2 = rx * rx
+        let ry2 = ry * ry
+        let x1p2 = x1p * x1p
+        let y1p2 = y1p * y1p
+        let num = max(0.0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2)
+        let den = max(1e-12, rx2 * y1p2 + ry2 * x1p2)
+        let coef = (largeArc == sweep ? -1.0 : 1.0) * sqrt(num / den)
+        let cxp = coef * (rx * y1p / ry)
+        let cyp = coef * -(ry * x1p / rx)
+
+        let cx = cosPhi * cxp - sinPhi * cyp + (p1.x + p2.x) * 0.5
+        let cy = sinPhi * cxp + cosPhi * cyp + (p1.y + p2.y) * 0.5
+
+        func vectorAngle(_ ux: Double, _ uy: Double, _ vx: Double, _ vy: Double) -> Double {
+            let dot = ux * vx + uy * vy
+            let len = max(1e-12, hypot(ux, uy) * hypot(vx, vy))
+            var ang = acos(max(-1.0, min(1.0, dot / len)))
+            if ux * vy - uy * vx < 0 { ang = -ang }
+            return ang
+        }
+
+        let ux = (x1p - cxp) / rx
+        let uy = (y1p - cyp) / ry
+        let vx = (-x1p - cxp) / rx
+        let vy = (-y1p - cyp) / ry
+
+        let theta1 = vectorAngle(1, 0, ux, uy)
+        var dTheta = vectorAngle(ux, uy, vx, vy)
+        if !sweep && dTheta > 0 {
+            dTheta -= 2.0 * .pi
+        } else if sweep && dTheta < 0 {
+            dTheta += 2.0 * .pi
+        }
+
+        let steps = max(8, min(64, Int(ceil(abs(dTheta) / (.pi / 12.0)))))
+        var out: [VectorPoint] = []
+        out.reserveCapacity(steps)
+        for s in 1...steps {
+            let angle = theta1 + dTheta * (Double(s) / Double(steps))
+            let cosA = cos(angle)
+            let sinA = sin(angle)
+            let x = cosPhi * rx * cosA - sinPhi * ry * sinA + cx
+            let y = sinPhi * rx * cosA + cosPhi * ry * sinA + cy
+            out.append(VectorPoint(x: x, y: y))
+        }
+        return out
     }
 
     private static func sampleCubic(from p0: VectorPoint, c1: VectorPoint, c2: VectorPoint, to p3: VectorPoint, steps: Int) -> [VectorPoint] {
@@ -466,9 +599,12 @@ public enum SVGCodec {
                     tokens.append(current)
                     current = ""
                 }
-            } else if ch == "-" && !current.isEmpty && !current.hasSuffix("e") && !current.hasSuffix("E") {
+            } else if (ch == "-" || ch == "+") && !current.isEmpty && !current.hasSuffix("e") && !current.hasSuffix("E") {
                 tokens.append(current)
-                current = "-"
+                current = ch == "-" ? "-" : ""
+            } else if ch == "." && current.contains(".") {
+                tokens.append(current)
+                current = "."
             } else {
                 current.append(ch)
             }

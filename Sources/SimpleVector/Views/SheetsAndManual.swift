@@ -124,7 +124,7 @@ struct OSCGuideSheet: View {
             Rectangle().fill(Theme.separator.swiftUI).frame(height: 1)
 
             SectionHeader(L("Adresses OSC entrantes (UDP :\(ctrl.oscServer?.port ?? kSimpleVectorDefaultOSCInPort))", "Incoming OSC Addresses (UDP :\(ctrl.oscServer?.port ?? kSimpleVectorDefaultOSCInPort))"))
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(Self.oscExamples, id: \.0) { addr, arg, desc in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(addr)
@@ -134,11 +134,13 @@ struct OSCGuideSheet: View {
                         Text(arg)
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(Theme.accent.swiftUI)
-                            .frame(width: 120, alignment: .leading)
+                            .frame(width: 155, alignment: .leading)
+                            .lineLimit(1)
                         Text(desc)
                             .font(.system(size: 11))
                             .foregroundStyle(Theme.textDim.swiftUI)
-                        Spacer()
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
                     }
                 }
             }
@@ -153,6 +155,7 @@ struct OSCGuideSheet: View {
             Text(Self.mcpConfigJSON)
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(Theme.text.swiftUI)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Theme.lane.swiftUI))
@@ -164,7 +167,7 @@ struct OSCGuideSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 720)
+        .frame(width: 800)
         .background(Theme.panel.swiftUI)
         .preferredColorScheme(.dark)
     }
@@ -243,6 +246,12 @@ struct AboutSheet: View {
                                 .background(Capsule().fill(Theme.accent.swiftUI))
                         }
                         .buttonStyle(.plain)
+                        if !AppVersion.current.buildDateLabel.isEmpty {
+                            Text(AppVersion.current.buildDateLabel)
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.textFaint.swiftUI)
+                        }
                     }
                     Text(L("Éditeur vectoriel multipage ultra-léger pour ouvrir, modifier le texte, signer et enregistrer les SVG et PDF", "Ultra-lightweight multi-page vector editor to open, edit text, sign, and save SVG and PDF documents"))
                         .font(.system(size: 12, weight: .medium))

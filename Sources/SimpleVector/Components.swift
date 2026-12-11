@@ -22,7 +22,9 @@ struct SectionHeader: View {
                 .foregroundStyle(Theme.textDim.swiftUI)
                 .tracking(0.6)
                 .textCase(.uppercase)
-            Spacer()
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 4)
             if let trailing { trailing }
         }
         .padding(.bottom, 2)
@@ -196,6 +198,7 @@ struct Chip: View {
                     .fill(filled ? tint : tint.opacity(0.14))
             )
             .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 

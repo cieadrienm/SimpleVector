@@ -86,8 +86,11 @@ enum Snapshot {
             png = renderOffscreenPNG(ShortcutsSheet(close: {}), size: CGSize(width: 860, height: 420))
         case "settings", "preferences":
             png = renderOffscreenPNG(PreferencesView(model: model), size: CGSize(width: 500, height: 500))
+        case "compact":
+            model.displayMode = .singlePage
+            png = renderOffscreenPNG(model: model, size: CGSize(width: 1024, height: 680))
         case "osc":
-            png = renderOffscreenPNG(OSCGuideSheet(model: model, close: {}), size: CGSize(width: 720, height: 460))
+            png = renderOffscreenPNG(OSCGuideSheet(model: model, close: {}), size: CGSize(width: 800, height: 530))
         default:
             model.displayMode = .singlePage
             if let firstText = model.controller.currentPage.elements.first(where: \.hasModifiedPDFText) {

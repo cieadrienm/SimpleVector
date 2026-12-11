@@ -147,13 +147,22 @@ public final class SimpleUpdater {
         thanVersion currentVersion: String,
         currentBuild: Int? = nil
     ) -> Bool {
-        let candParts = normalizeVersion(candidateVersion)
-        let currParts = normalizeVersion(currentVersion)
-        let count = max(candParts.count, currParts.count)
+        let lhs = parseVersion(candidateVersion)
+        let rhs = parseVersion(currentVersion)
+        let count = max(lhs.core.count, rhs.core.count)
         for i in 0..<count {
-            let a = i < candParts.count ? candParts[i] : 0
-            let b = i < currParts.count ? currParts[i] : 0
+            let a = i < lhs.core.count ? lhs.core[i] : 0
+            let b = i < rhs.core.count ? rhs.core[i] : 0
             if a != b { return a > b }
+        }
+        // SemVer 2.0.0 pre-release: stable (nil) > pre-release (non-nil)
+        switch (lhs.preRelease, rhs.preRelease) {
+        case (nil, .some): return true
+        case (.some, nil): return false
+        case let (lPre?, rPre?) where lPre != rPre:
+            return lPre.localizedStandardCompare(rPre) == .orderedDescending
+        default:
+            break
         }
         if let cb = candidateBuild, let curB = currentBuild {
             return cb > curB
@@ -161,11 +170,17 @@ public final class SimpleUpdater {
         return false
     }
 
-    private nonisolated static func normalizeVersion(_ raw: String) -> [Int] {
+    private nonisolated static func parseVersion(_ raw: String) -> (core: [Int], preRelease: String?) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
-        let core = trimmed.split(separator: "-").first.map(String.init) ?? trimmed
-        return core.split(separator: ".").map { Int($0) ?? 0 }
+        let parts = trimmed.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let coreStr = parts.first.map(String.init) ?? trimmed
+        let pre = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        let core = coreStr.split(separator: ".").map { part in
+            let digits = part.prefix { $0.isNumber }
+            return Int(digits) ?? 0
+        }
+        return (core, (pre?.isEmpty == false) ? pre : nil)
     }
 
     /// Parses either a custom JSON manifest (single-app or multi-app keyed by `bundleID`) or a GitHub Release JSON payload.
@@ -444,23 +459,46 @@ public final class SimpleUpdater {
         }
     }
 
-    private nonisolated static func launchSwapAndRestartScript(newAppURL: URL, destURL: URL) throws {
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let script = """
-        while kill -0 \(pid) 2>/dev/null; do sleep 0.1; done
-        rm -rf "\(destURL.path).new"
-        /usr/bin/ditto "\(newAppURL.path)" "\(destURL.path).new"
-        rm -rf "\(destURL.path)"
-        mv "\(destURL.path).new" "\(destURL.path)"
-        /usr/bin/xattr -dr com.apple.quarantine "\(destURL.path)" 2>/dev/null || true
-        /usr/bin/open "\(destURL.path)"
-        rm -rf "\(newAppURL.deletingLastPathComponent().deletingLastPathComponent().path)"
+    public nonisolated static func makeSwapScript() -> String {
         """
+        set -eu
+        i=0
+        while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 50 ]; do
+            sleep 0.2
+            i=$((i + 1))
+        done
+        STAGED="${DEST}.new"
+        BACKUP="${DEST}.bak"
+        rm -rf "$STAGED" "$BACKUP"
+        /usr/bin/ditto "$NEW_APP" "$STAGED"
+        /usr/bin/xattr -dr com.apple.quarantine "$STAGED" 2>/dev/null || true
+        if [ -e "$DEST" ]; then
+            mv "$DEST" "$BACKUP"
+        fi
+        if mv "$STAGED" "$DEST"; then
+            rm -rf "$BACKUP" 2>/dev/null || true
+        else
+            if [ -e "$BACKUP" ]; then mv "$BACKUP" "$DEST" 2>/dev/null || true; fi
+            rm -rf "$STAGED" "$TEMP_DIR" 2>/dev/null || true
+            exit 1
+        fi
+        /usr/bin/open "$DEST"
+        rm -rf "$TEMP_DIR" 2>/dev/null || true
+        """
+    }
+
+    private nonisolated static func launchSwapAndRestartScript(newAppURL: URL, destURL: URL) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-        proc.arguments = ["-c", script]
-        proc.standardOutput = nil
-        proc.standardError = nil
+        proc.arguments = ["-c", makeSwapScript()]
+        var env = ProcessInfo.processInfo.environment
+        env["PID"] = "\(ProcessInfo.processInfo.processIdentifier)"
+        env["NEW_APP"] = newAppURL.path
+        env["DEST"] = destURL.path
+        env["TEMP_DIR"] = newAppURL.deletingLastPathComponent().deletingLastPathComponent().path
+        proc.environment = env
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
         try proc.run()
     }
 }

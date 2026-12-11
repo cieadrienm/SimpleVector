@@ -122,7 +122,7 @@ struct InspectorView: View {
                     in: 0...10
                 )
                 .tint(Theme.accent.swiftUI)
-                Text(String(format: "%.1f pt", el.style.strokeWidth))
+                Text(Format.points(el.style.strokeWidth))
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(Theme.textDim.swiftUI)
                     .frame(width: 44, alignment: .trailing)
@@ -134,7 +134,7 @@ struct InspectorView: View {
             HStack(spacing: 6) {
                 coordBadge(label: "X", value: Int(round(el.frame.x)))
                 coordBadge(label: "Y", value: Int(round(el.frame.y)))
-                coordBadge(label: "L", value: Int(round(el.frame.width)))
+                coordBadge(label: L("L", "W"), value: Int(round(el.frame.width)))
                 coordBadge(label: "H", value: Int(round(el.frame.height)))
             }
 
@@ -321,7 +321,7 @@ struct InspectorView: View {
                     in: 6...42
                 )
                 .tint(Theme.accent.swiftUI)
-                Text(String(format: "%.1f pt", payload.fontSize))
+                Text(Format.points(payload.fontSize))
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(Theme.textDim.swiftUI)
                     .lineLimit(1)
@@ -552,21 +552,25 @@ struct InspectorView: View {
                     ) {
                         ctrl.reloadSignaturesAndStampsFromDisk()
                     }
-                    TextButton(
-                        title: L("+ Fichier…", "+ File…"),
-                        symbol: "plus",
-                        compact: true
-                    ) {
-                        ctrl.importSignatureFileInteractive()
-                    }
-                    TextButton(
-                        title: L("Signer", "Sign"),
-                        symbol: "signature",
-                        prominent: true,
-                        compact: true
-                    ) {
-                        ctrl.stampActiveSignature()
-                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                TextButton(
+                    title: L("Importer…", "Import…"),
+                    symbol: "plus",
+                    compact: true
+                ) {
+                    ctrl.importSignatureFileInteractive()
+                }
+                Spacer(minLength: 4)
+                TextButton(
+                    title: L("Signer", "Sign"),
+                    symbol: "signature",
+                    prominent: true,
+                    compact: true
+                ) {
+                    ctrl.stampActiveSignature()
                 }
             }
 
@@ -577,7 +581,7 @@ struct InspectorView: View {
                 .truncationMode(.middle)
 
             if ctrl.signatures.isEmpty {
-                Text(L("Aucune signature enregistrée. Cliquer sur « + Fichier… » pour importer un PDF/PNG/JPG dans le dossier Signatures, ou tracer une signature à la main avec l'outil Signature (S).", "No saved signatures. Click \"+ File…\" to import a PDF/PNG/JPG into the Signatures folder, or draw a freehand signature with the Signature tool (S)."))
+                Text(L("Aucune signature enregistrée. Cliquer sur « Importer… » pour ajouter un PDF/PNG/JPG dans le dossier Signatures, ou tracer une signature à la main avec l'outil Signature (S).", "No saved signatures. Click \"Import…\" to add a PDF/PNG/JPG into the Signatures folder, or draw a freehand signature with the Signature tool (S)."))
                     .font(.system(size: 10.5))
                     .foregroundStyle(Theme.textDim.swiftUI)
                     .padding(8)
@@ -648,7 +652,7 @@ struct InspectorView: View {
                         ctrl.reloadSignaturesAndStampsFromDisk()
                     }
                     TextButton(
-                        title: L("+ Fichier…", "+ File…"),
+                        title: L("Fichier…", "File…"),
                         symbol: "plus",
                         compact: true
                     ) {
@@ -766,9 +770,9 @@ struct InspectorView: View {
 
             HStack(spacing: 6) {
                 ForEach([PageFormatPreset.a4Portrait, .a4Landscape, .stage16x9]) { preset in
-                    TextButton(title: preset.rawValue, compact: true) {
+                    TextButton(title: preset.shortLabel, compact: true) {
                         let size = preset.sizePoints
-                        ctrl.perform(L("Format de page changé en \(preset.rawValue)", "Page format changed to \(preset.rawValue)")) { doc in
+                        ctrl.perform(L("Format de page changé en \(preset.shortLabel)", "Page format changed to \(preset.shortLabel)")) { doc in
                             doc.pages[ctrl.currentPageIndex].width = size.width
                             doc.pages[ctrl.currentPageIndex].height = size.height
                         }

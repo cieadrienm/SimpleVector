@@ -173,7 +173,7 @@ private struct PageThumbnailRow: View {
                         } else {
                             Chip(text: "SVG", tint: Theme.alive.swiftUI)
                         }
-                        Text("\(page.elements.count) élém.")
+                        Text(L("\(page.elements.count) élém.", "\(page.elements.count) elem."))
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(Theme.textFaint.swiftUI)
                     }

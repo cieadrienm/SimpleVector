@@ -68,6 +68,13 @@ enum Format {
     }
 
     static func percent(_ scale: CGFloat) -> String {
-        "\(Int(round(scale * 100))) %"
+        let pct = Int(round(scale * 100))
+        return Localization.isEnglish ? "\(pct)%" : "\(pct) %"
+    }
+
+    static func points(_ pt: Double) -> String {
+        let formatted = String(format: "%.1f", pt)
+        let localized = Localization.isEnglish ? formatted : formatted.replacingOccurrences(of: ".", with: ",")
+        return "\(localized) pt"
     }
 }

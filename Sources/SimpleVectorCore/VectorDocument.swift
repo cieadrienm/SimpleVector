@@ -520,11 +520,11 @@ public struct VectorElement: Identifiable, Equatable, Hashable, Codable, Sendabl
 
     public var typeBadge: String {
         switch kind {
-        case .text(let t): return t.isPDFExtracted ? "PDF TXT" : "TEXTE"
+        case .text(let t): return t.isPDFExtracted ? "PDF TXT" : L("TEXTE", "TEXT")
         case .signature: return "SIGN"
         case .path: return "PATH"
         case .shape(let s): return s.shapeType.label.uppercased()
-        case .stamp: return "TAMPON"
+        case .stamp: return L("TAMPON", "STAMP")
         }
     }
 
@@ -600,6 +600,16 @@ public enum PageFormatPreset: String, CaseIterable, Identifiable, Codable, Senda
         case .a3Landscape: return (1190.55, 841.89)
         case .letter: return (612.0, 792.0)
         case .stage16x9: return (960.0, 540.0)
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .a4Portrait: return "A4 Portrait"
+        case .a4Landscape: return L("A4 Paysage", "A4 Landscape")
+        case .a3Landscape: return L("A3 Paysage", "A3 Landscape")
+        case .letter: return "US Letter"
+        case .stage16x9: return L("16:9 Régie", "16:9 Stage")
         }
     }
 

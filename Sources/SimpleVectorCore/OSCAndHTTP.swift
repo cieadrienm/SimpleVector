@@ -17,7 +17,7 @@ public enum OSCCodec {
             switch self {
             case .bool(let b): return b
             case .int(let i): return i != 0
-            case .float(let f): return f != 0
+            case .float(let f): return f.isFinite ? (f != 0) : nil
             case .string(let s):
                 switch s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
                 case "1", "true", "on", "yes", "oui": return true
@@ -30,7 +30,9 @@ public enum OSCCodec {
         public var intValue: Int? {
             switch self {
             case .int(let i): return Int(i)
-            case .float(let f): return Int(f)
+            case .float(let f):
+                guard f.isFinite, f >= Float(Int32.min), f <= Float(Int32.max) else { return nil }
+                return Int(f.rounded())
             case .string(let s): return Int(s.trimmingCharacters(in: .whitespaces))
             case .bool(let b): return b ? 1 : 0
             }
@@ -39,8 +41,10 @@ public enum OSCCodec {
         public var doubleValue: Double? {
             switch self {
             case .int(let i): return Double(i)
-            case .float(let f): return Double(f)
-            case .string(let s): return Double(s.trimmingCharacters(in: .whitespaces))
+            case .float(let f): return f.isFinite ? Double(f) : nil
+            case .string(let s):
+                guard let parsed = Double(s.trimmingCharacters(in: .whitespaces)), parsed.isFinite else { return nil }
+                return parsed
             case .bool(let b): return b ? 1.0 : 0.0
             }
         }
@@ -96,6 +100,11 @@ public enum OSCCodec {
     }
 
     public static func decode(_ data: Data) -> [Message] {
+        decode(data, depth: 0)
+    }
+
+    private static func decode(_ data: Data, depth: Int) -> [Message] {
+        guard depth <= 16 else { return [] }
         let bytes = Array(data)
         guard !bytes.isEmpty else { return [] }
         if bytes.count >= 16, String(decoding: bytes[0..<7], as: UTF8.self) == "#bundle" {
@@ -104,9 +113,9 @@ public enum OSCCodec {
             while offset + 4 <= bytes.count {
                 let size = Int(readUInt32(bytes, at: offset))
                 offset += 4
-                guard size > 0, offset + size <= bytes.count else { break }
+                guard size > 0, size <= bytes.count - offset else { break }
                 let slice = Data(bytes[offset..<(offset + size)])
-                out.append(contentsOf: decode(slice))
+                out.append(contentsOf: decode(slice, depth: depth + 1))
                 offset += size
             }
             return out

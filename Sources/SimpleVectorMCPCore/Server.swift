@@ -5,7 +5,7 @@ public final class SimpleVectorMCPServer {
     let apiBase: String
     let version: String
 
-    public init(transport: @escaping Transport, apiBase: String = "http://127.0.0.1:17960", version: String = "0.1.0") {
+    public init(transport: @escaping Transport, apiBase: String = "http://127.0.0.1:17960", version: String = "0.2.4") {
         self.transport = transport
         self.apiBase = apiBase
         self.version = version
@@ -114,7 +114,8 @@ public final class SimpleVectorMCPServer {
             return textResult(try call("POST", "/export", body: args))
         case "simplevector_snapshot":
             let view = (args["view"] as? String) ?? ""
-            let suffix = view.isEmpty ? "" : "?view=\(view)"
+            let encoded = view.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? view
+            let suffix = view.isEmpty ? "" : "?view=\(encoded)"
             let response = try call("GET", "/snapshot.png" + suffix)
             return imageResult(response, caption: "Snapshot of the SimpleVector window.")
         default:

@@ -108,7 +108,7 @@ final class VectorSceneRenderCache {
     private var cachedPageID: UUID? = nil
     private var cachedRevision: Int = -1
     private var cachedGeometries: [UUID: CachedElementGeometry] = [:]
-    private var pdfBackdropCache: [UUID: NSImage] = [:]
+    private var pdfBackdropCache: [String: NSImage] = [:]
     private var assetImageCache: [String: NSImage] = [:]
 
     func assetImage(for data: Data, ext: String?, removeWhiteBackground: Bool) -> NSImage? {
@@ -135,7 +135,8 @@ final class VectorSceneRenderCache {
 
     func backdropImage(for page: VectorPage) -> NSImage? {
         guard let pdfData = page.pdfPageData else { return nil }
-        if let existing = pdfBackdropCache[page.id] {
+        let cacheKey = "\(page.id.uuidString)_\(Int(round(page.width)))x\(Int(round(page.height)))"
+        if let existing = pdfBackdropCache[cacheKey] {
             return existing
         }
         guard let provider = CGDataProvider(data: pdfData as CFData),
@@ -168,7 +169,10 @@ final class VectorSceneRenderCache {
 
         guard let cgImg = ctx.makeImage() else { return nil }
         let nsImg = NSImage(cgImage: cgImg, size: NSSize(width: page.width, height: page.height))
-        pdfBackdropCache[page.id] = nsImg
+        if pdfBackdropCache.count >= 32 {
+            pdfBackdropCache.removeAll(keepingCapacity: true)
+        }
+        pdfBackdropCache[cacheKey] = nsImg
         return nsImg
     }
 
@@ -1092,7 +1096,7 @@ private struct InlineTextEditorBar: View {
         let ctrl = model.controller
         HStack(spacing: 8) {
             Chip(
-                text: payload.isPDFExtracted ? "PDF TXT" : "TEXTE",
+                text: payload.isPDFExtracted ? "PDF TXT" : L("TEXTE", "TEXT"),
                 tint: payload.isPDFExtracted ? Theme.tcp.swiftUI : Theme.accent.swiftUI,
                 filled: true
             )

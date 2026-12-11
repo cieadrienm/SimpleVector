@@ -34,7 +34,7 @@ public enum VectorOperations {
         guard doc.pages.indices.contains(index) else { return max(0, doc.pages.count - 1) }
         var copy = doc.pages[index]
         copy.id = UUID()
-        copy.title = "\(copy.title) (copie)"
+        copy.title = L("\(copy.title) (copie)", "\(copy.title) (copy)")
         copy.elements = copy.elements.map { el in
             var cloned = el
             cloned.id = UUID()
@@ -69,24 +69,48 @@ public enum VectorOperations {
         guard doc.pages.indices.contains(index) else { return }
         let oldW = doc.pages[index].width
         let oldH = doc.pages[index].height
-        doc.pages[index].width = oldH
-        doc.pages[index].height = oldW
-        for i in doc.pages[index].elements.indices {
-            let f = doc.pages[index].elements[i].frame
+
+        func rotatedRect(_ f: VectorRect) -> VectorRect {
             if clockwise {
-                doc.pages[index].elements[i].frame = VectorRect(
+                return VectorRect(
                     x: oldH - f.y - f.height,
                     y: f.x,
                     width: f.height,
                     height: f.width
                 )
             } else {
-                doc.pages[index].elements[i].frame = VectorRect(
+                return VectorRect(
                     x: f.y,
                     y: oldW - f.x - f.width,
                     width: f.height,
                     height: f.width
                 )
+            }
+        }
+
+        func normalizeAngle(_ deg: Double) -> Double {
+            var a = deg.truncatingRemainder(dividingBy: 360.0)
+            if a > 180.0 { a -= 360.0 }
+            if a <= -180.0 { a += 360.0 }
+            return a
+        }
+
+        doc.pages[index].width = oldH
+        doc.pages[index].height = oldW
+        doc.pages[index].redactedPDFRects = doc.pages[index].redactedPDFRects.map(rotatedRect)
+
+        let deltaDeg = clockwise ? 90.0 : -90.0
+        for i in doc.pages[index].elements.indices {
+            doc.pages[index].elements[i].frame = rotatedRect(doc.pages[index].elements[i].frame)
+            doc.pages[index].elements[i].rotationDegrees = normalizeAngle(
+                doc.pages[index].elements[i].rotationDegrees + deltaDeg
+            )
+            if let clip = doc.pages[index].elements[i].clipRect {
+                doc.pages[index].elements[i].clipRect = rotatedRect(clip)
+            }
+            if case .text(var t) = doc.pages[index].elements[i].kind, let orig = t.originalPDFRect {
+                t.originalPDFRect = rotatedRect(orig)
+                doc.pages[index].elements[i].kind = .text(t)
             }
         }
         doc.revision &+= 1

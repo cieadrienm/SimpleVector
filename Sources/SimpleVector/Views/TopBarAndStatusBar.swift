@@ -7,109 +7,114 @@ struct TopBar: View {
 
     var body: some View {
         @Bindable var ctrl = model.controller
-        HStack(spacing: 7) {
-            IconButton(
-                symbol: "sidebar.left",
-                helpText: L("Afficher ou masquer la barre latérale des pages et calques (⌥⌘S)", "Show or hide pages and layers sidebar (⌥⌘S)"),
-                active: model.showSidebar
-            ) {
-                model.showSidebar.toggle()
+        GeometryReader { geo in
+            let isCompact = geo.size.width < 1340
+            let isNarrow = geo.size.width < 1120
+            HStack(spacing: isNarrow ? 5 : 7) {
+                IconButton(
+                    symbol: "sidebar.left",
+                    helpText: L("Afficher ou masquer la barre latérale des pages et calques (⌥⌘S)", "Show or hide pages and layers sidebar (⌥⌘S)"),
+                    active: model.showSidebar
+                ) {
+                    model.showSidebar.toggle()
+                }
+
+                Divider().frame(height: 16)
+
+                // File actions
+                IconButton(
+                    symbol: "folder",
+                    helpText: L("Ouvrir un document SVG ou PDF (⌘O)", "Open an SVG or PDF document (⌘O)")
+                ) {
+                    model.openDocumentPanel()
+                }
+
+                IconButton(
+                    symbol: "square.and.arrow.down",
+                    helpText: L("Enregistrer le document (⌘S)", "Save document (⌘S)")
+                ) {
+                    model.saveDocumentDirectOrPanel()
+                }
+
+                IconButton(
+                    symbol: "arrow.up.doc",
+                    helpText: L("Exporter en PDF multipage, SVG ou PNG (⌘E)", "Export to multi-page PDF, SVG, or PNG (⌘E)")
+                ) {
+                    model.showExportSheet = true
+                }
+
+                IconButton(
+                    symbol: "arrow.uturn.backward",
+                    helpText: L("Annuler la dernière opération (⌘Z)", "Undo last operation (⌘Z)"),
+                    disabled: !ctrl.history.canUndo
+                ) {
+                    ctrl.undo()
+                }
+
+                IconButton(
+                    symbol: "arrow.uturn.forward",
+                    helpText: L("Rétablir l'opération annulée (⇧⌘Z)", "Redo operation (⇧⌘Z)"),
+                    disabled: !ctrl.history.canRedo
+                ) {
+                    ctrl.redo()
+                }
+
+                Divider().frame(height: 16)
+
+                // Vector & PDF editing tools strip
+                toolPickerStrip(compact: isCompact)
+
+                Divider().frame(height: 16)
+
+                // Quick 1-click Sign & Page controls
+                TextButton(
+                    title: L("Signer", "Sign"),
+                    symbol: "signature",
+                    prominent: true,
+                    compact: true
+                ) {
+                    ctrl.stampActiveSignature()
+                }
+                .help(L("Apposer la signature active sur la page courante (S)", "Place active signature on current page (S)"))
+
+                stampMenuButton
+
+                IconButton(
+                    symbol: "doc.badge.plus",
+                    helpText: L("Ajouter une page au document multipage (⇧⌘N)", "Add a page to the multi-page document (⇧⌘N)")
+                ) {
+                    ctrl.addBlankPage()
+                }
+
+                Divider().frame(height: 16)
+
+                // Display mode & Zoom / Reset View (Z)
+                displayModePicker
+
+                zoomControls
+
+                Spacer(minLength: 4)
+
+                searchField(width: isNarrow ? 104 : 142)
+
+                IconButton(
+                    symbol: "sidebar.right",
+                    helpText: L("Afficher ou masquer l'inspecteur vectoriel (⌥⌘I)", "Show or hide vector inspector (⌥⌘I)"),
+                    active: model.showInspector
+                ) {
+                    model.toggleInspector()
+                }
             }
-
-            Divider().frame(height: 16)
-
-            // File actions
-            IconButton(
-                symbol: "folder",
-                helpText: L("Ouvrir un document SVG ou PDF (⌘O)", "Open an SVG or PDF document (⌘O)")
-            ) {
-                model.openDocumentPanel()
-            }
-
-            IconButton(
-                symbol: "square.and.arrow.down",
-                helpText: L("Enregistrer le document (⌘S)", "Save document (⌘S)")
-            ) {
-                model.saveDocumentDirectOrPanel()
-            }
-
-            IconButton(
-                symbol: "arrow.up.doc",
-                helpText: L("Exporter en PDF multipage, SVG ou PNG (⌘E)", "Export to multi-page PDF, SVG, or PNG (⌘E)")
-            ) {
-                model.showExportSheet = true
-            }
-
-            IconButton(
-                symbol: "arrow.uturn.backward",
-                helpText: L("Annuler la dernière opération (⌘Z)", "Undo last operation (⌘Z)"),
-                disabled: !ctrl.history.canUndo
-            ) {
-                ctrl.undo()
-            }
-
-            IconButton(
-                symbol: "arrow.uturn.forward",
-                helpText: L("Rétablir l'opération annulée (⇧⌘Z)", "Redo operation (⇧⌘Z)"),
-                disabled: !ctrl.history.canRedo
-            ) {
-                ctrl.redo()
-            }
-
-            Divider().frame(height: 16)
-
-            // Vector & PDF editing tools strip
-            toolPickerStrip
-
-            Divider().frame(height: 16)
-
-            // Quick 1-click Sign & Page controls
-            TextButton(
-                title: L("Signer", "Sign"),
-                symbol: "signature",
-                prominent: true,
-                compact: true
-            ) {
-                ctrl.stampActiveSignature()
-            }
-            .help(L("Apposer la signature active sur la page courante (S)", "Place active signature on current page (S)"))
-
-            stampMenuButton
-
-            IconButton(
-                symbol: "doc.badge.plus",
-                helpText: L("Ajouter une page au document multipage (⇧⌘N)", "Add a page to the multi-page document (⇧⌘N)")
-            ) {
-                ctrl.addBlankPage()
-            }
-
-            Divider().frame(height: 16)
-
-            // Display mode & Zoom / Reset View (Z)
-            displayModePicker
-
-            zoomControls
-
-            Spacer(minLength: 4)
-
-            searchField
-
-            IconButton(
-                symbol: "sidebar.right",
-                helpText: L("Afficher ou masquer l'inspecteur vectoriel (⌥⌘I)", "Show or hide vector inspector (⌥⌘I)"),
-                active: model.showInspector
-            ) {
-                model.toggleInspector()
-            }
+            .padding(.horizontal, 10)
+            .frame(width: geo.size.width, height: 44, alignment: .leading)
         }
-        .padding(.horizontal, 10)
         .frame(height: 44)
         .background(Theme.panel.swiftUI)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.separator.swiftUI).frame(height: 1) }
         .onChange(of: model.searchFocusRequest) { _, _ in searchFocused = true }
     }
 
-    private var toolPickerStrip: some View {
+    private func toolPickerStrip(compact: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(EditorTool.allCases) { tool in
                 let active = model.activeTool == tool
@@ -119,12 +124,14 @@ struct TopBar: View {
                     HStack(spacing: 3.5) {
                         Image(systemName: tool.symbol)
                             .font(.system(size: 10.5, weight: .semibold))
-                        Text(tool.label)
-                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                            .lineLimit(1)
+                        if !compact {
+                            Text(tool.label)
+                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
                     }
                     .foregroundStyle(active ? Theme.background.swiftUI : Theme.text.swiftUI)
-                    .padding(.horizontal, 5.5)
+                    .padding(.horizontal, compact ? 5 : 5.5)
                     .padding(.vertical, 4)
                     .fixedSize(horizontal: true, vertical: false)
                     .background(
@@ -247,13 +254,18 @@ struct TopBar: View {
         }
     }
 
-    private var searchField: some View {
+    private func searchField(width: CGFloat) -> some View {
         @Bindable var ctrl = model.controller
         return HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 10.5, weight: .semibold))
                 .foregroundStyle(searchFocused ? Theme.accent.swiftUI : Theme.textDim.swiftUI)
-            TextField(L("Filtrer texte / calque", "Filter text / layer"), text: $ctrl.searchQuery)
+            TextField(
+                width < 130
+                    ? L("Filtrer…", "Filter…")
+                    : L("Filtrer texte / calque", "Filter text / layer"),
+                text: $ctrl.searchQuery
+            )
                 .textFieldStyle(.plain)
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.text.swiftUI)
@@ -270,7 +282,7 @@ struct TopBar: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .frame(width: 142)
+        .frame(width: width)
         .background(
             RoundedRectangle(cornerRadius: 5)
                 .fill(Color.white.opacity(0.05))
