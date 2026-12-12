@@ -112,6 +112,8 @@ public final class SimpleVectorMCPServer {
             return textResult(try call("POST", "/page", body: args))
         case "simplevector_export":
             return textResult(try call("POST", "/export", body: args))
+        case "simplevector_optimize":
+            return textResult(try call("POST", "/optimize", body: args))
         case "simplevector_snapshot":
             let view = (args["view"] as? String) ?? ""
             let encoded = view.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? view

@@ -25,6 +25,10 @@ Application native Swift / SwiftUI / PDFKit / CoreGraphics / CoreText, membre de
   - Gestion complète des pages dans la barre latérale : ajouter une page (`⇧⌘N`), dupliquer (`⇧⌘D`), pivoter de 90°, réordonner ou supprimer, et basculer entre les formats **A4 Portrait**, **A4 Paysage** et **16:9 Régie**.
 - **Fluidité 60–120 Hz ProMotion** :
   - Cache géométrique par révision (`VectorSceneRenderCache`), élimination hors champ (*frustum culling*) et transitions de caméra cadencées jusqu'à 120 Hz (`Z` Réinitialiser la vue à 100 %, `⇧Z` / `F` Cadrer la sélection ou la page entière).
+- **Allègement & optimisation PDF chirurgicale (`⌥⌘E`)** :
+  - Chirurgie directe du graphe d'objets PDF (0 % d'altération des vecteurs, textes, polices, liens et signets) avec suppression des données privées Illustrator/Photoshop (`/PieceInfo`), déduplication SHA-256 (images, profils ICC, polices), recompression `zlib` niveau 9 et flux d'objets PDF 1.5 (`/ObjStm`).
+  - Analyse du DPI effectif réel (`CTM`) et classification automatique par image (`vImage`) : JPEG calibré par SSIM pour les photos, palette indexée 4/8 bits + Prédicteur PNG sans perte pour les schémas/captures, monochrome 1 bit / niveaux de gris pour les scans N&B, suppression des masques alpha 100 % opaques.
+  - **Solveur de taille cible** (ex. `1 Mo`, `2 Mo`, `5 Mo`, `10 Mo` ou libre) par allocation perceptuelle optimale (Lagrange / SSIM) + comparateur visuel rideau Avant/Après.
 
 ---
 
@@ -57,6 +61,10 @@ SimpleVector contrat.pdf --replace-text "En attente=VALIDÉ POUR EXÉCUTION" --s
 
 # Exporter un document SVG ou PDF en PNG haute résolution ou SVG multipage
 SimpleVector plan-plateau.svg --export /tmp/plan-plateau.pdf --format pdf
+
+# Alléger un PDF (mode équilibré, sans perte, web ou taille cible) avec rapport JSON optionnel
+SimpleVector --optimize dossier-lourd.pdf --output dossier-allege.pdf --preset balanced
+SimpleVector --optimize dossier-lourd.pdf --output dossier-5mo.pdf --target-size 5M --report json
 
 # Capturer une image de contrôle hors écran (single, plot, multipage, grid, about, help, shortcuts, settings, osc)
 SimpleVector --snapshot /tmp/preview.png --view single --lang fr

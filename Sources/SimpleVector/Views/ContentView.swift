@@ -58,6 +58,7 @@ struct ContentView: View {
         .navigationTitle("SimpleVector")
         .navigationSubtitle(subtitle)
         .sheet(isPresented: $model.showExportSheet) { ExportSheet(model: model) }
+        .sheet(isPresented: $model.showOptimizePDFSheet) { OptimizePDFSheet(model: model) }
         .sheet(isPresented: $model.showOSCGuide) { OSCGuideSheet(model: model) { model.showOSCGuide = false } }
         .sheet(isPresented: $model.showShortcuts) { ShortcutsSheet { model.showShortcuts = false } }
         .sheet(isPresented: $model.showHelp) {

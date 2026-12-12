@@ -1,4 +1,5 @@
 import Foundation
+import PDFKit
 import Testing
 @testable import SimpleVectorCore
 
@@ -529,5 +530,258 @@ struct SimpleVectorCoreTests {
             if let next = history.redo(current: doc) { doc = next }
         }
         #expect(history.undoStack.count <= 5)
+    }
+
+    // MARK: - Surgical PDF Optimizer Tests
+
+    @Test("PDFObjectGraph strips PieceInfo, deduplicates identical streams, and round-trips /ObjStm + /XRef")
+    func testPDFObjectGraphRoundTripAndObjStm() throws {
+        // Build a synthetic PDF graph with a bloated /PieceInfo Illustrator blob + two identical 16KB images
+        let rawImageData = Data((0..<(64 * 64 * 3)).map { UInt8(($0 * 17) & 0xFF) })
+        let pieceBlob = Data(repeating: 0x41, count: 60_000)
+
+        let imgDict: [String: PDFValue] = [
+            "Type": .name("XObject"),
+            "Subtype": .name("Image"),
+            "Width": .int(64),
+            "Height": .int(64),
+            "BitsPerComponent": .int(8),
+            "ColorSpace": .name("DeviceRGB"),
+            "Length": .int(Int64(rawImageData.count)),
+        ]
+        let contentBytes = Data("q 100 0 0 100 50 600 cm /Im1 Do Q\nq 100 0 0 100 200 600 cm /Im2 Do Q\n".utf8)
+        let graph = PDFObjectGraph(
+            objects: [
+                1: .dict(["Type": .name("Catalog"), "Pages": .ref(2, 0), "PieceInfo": .dict(["Illustrator": .ref(7, 0)])]),
+                2: .dict(["Type": .name("Pages"), "Kids": .array([.ref(3, 0)]), "Count": .int(1)]),
+                3: .dict([
+                    "Type": .name("Page"),
+                    "Parent": .ref(2, 0),
+                    "MediaBox": .array([.int(0), .int(0), .int(595), .int(842)]),
+                    "Resources": .dict(["XObject": .dict(["Im1": .ref(5, 0), "Im2": .ref(6, 0)])]),
+                    "Contents": .ref(4, 0),
+                ]),
+                4: .stream(dict: ["Length": .int(Int64(contentBytes.count))], data: contentBytes),
+                5: .stream(dict: imgDict, data: rawImageData),
+                6: .stream(dict: imgDict, data: rawImageData), // exact duplicate of 5
+                7: .stream(dict: ["Length": .int(Int64(pieceBlob.count))], data: pieceBlob),
+                8: .dict(["Orphan": .name("Unused")]), // unreachable orphan
+            ],
+            trailer: ["Root": .ref(1, 0)]
+        )
+
+        let rawUnoptimized = try graph.serialize(useObjectStreams: false)
+        // Re-serialize without GC removing our test pieceBlob: rawUnoptimized has PieceInfo + both copies (~85 KB)
+        #expect(rawUnoptimized.count > 75_000)
+
+        let result = try PDFOptimizer.optimize(data: rawUnoptimized, options: .forPreset(.lossless), generatePreviews: false)
+        #expect(result.report.strippedPrivateDataCount >= 1)
+        #expect(result.report.deduplicatedObjectsCount >= 1)
+        #expect(result.report.optimizedBytes < rawUnoptimized.count / 5)
+
+        // Verify the /ObjStm + /XRef output is 100% valid for PDFKit AND re-parses in our own PDFObjectGraph
+        let pdfDoc = try #require(PDFDocument(data: result.data))
+        #expect(pdfDoc.pageCount == 1)
+        let reparsed = try PDFObjectGraph.parse(data: result.data)
+        #expect(reparsed.trailer["Root"] != nil)
+    }
+
+    @Test("PDFOptimizer classifies photo vs lossless graphic vs B&W scan and measures CTM effective DPI")
+    func testPDFOptimizerCTMAndContentAwareClassification() throws {
+        // 1. Continuous-tone photo: 600x600 smooth noise/gradient displayed at 72x72 pt (600 DPI!)
+        let photoW = 600, photoH = 600
+        var photoRGB = Data(count: photoW * photoH * 3)
+        photoRGB.withUnsafeMutableBytes { buf in
+            let p = buf.bindMemory(to: UInt8.self)
+            for y in 0..<photoH {
+                for x in 0..<photoW {
+                    let o = (y * photoW + x) * 3
+                    let wave = sin(Double(x) * 0.04) * cos(Double(y) * 0.03)
+                    let rVal = 128.0 + 100.0 * Double(x) / Double(photoW) + 25.0 * wave
+                    let gVal = 80.0 + 120.0 * Double(y) / Double(photoH) - 20.0 * wave
+                    let bVal = 160.0 - 90.0 * Double(x + y) / Double(photoW + photoH) + Double((x ^ y) & 15)
+                    p[o] = UInt8(max(0, min(255, Int(rVal))))
+                    p[o + 1] = UInt8(max(0, min(255, Int(gVal))))
+                    p[o + 2] = UInt8(max(0, min(255, Int(bVal))))
+                }
+            }
+        }
+
+        // 2. Flat 5-color graphic diagram: 256x256 displayed at 256x256 pt (72 DPI)
+        let gfxW = 256, gfxH = 256
+        var gfxRGB = Data(count: gfxW * gfxH * 3)
+        let palette: [(UInt8, UInt8, UInt8)] = [(255, 255, 255), (17, 19, 23), (255, 180, 84), (92, 225, 230), (158, 206, 106)]
+        gfxRGB.withUnsafeMutableBytes { buf in
+            let p = buf.bindMemory(to: UInt8.self)
+            for y in 0..<gfxH {
+                for x in 0..<gfxW {
+                    let c = palette[((x / 64) + (y / 64)) % palette.count]
+                    let o = (y * gfxW + x) * 3
+                    p[o] = c.0; p[o + 1] = c.1; p[o + 2] = c.2
+                }
+            }
+        }
+
+        // 3. Bimodal B&W scan stored as fake RGB: 256x256 displayed at 128x128 pt (144 DPI)
+        let scanW = 256, scanH = 256
+        var scanRGB = Data(count: scanW * scanH * 3)
+        scanRGB.withUnsafeMutableBytes { buf in
+            let p = buf.bindMemory(to: UInt8.self)
+            for y in 0..<scanH {
+                for x in 0..<scanW {
+                    let isInk = ((y % 16) < 3 && x > 20 && x < 236) || ((x % 24) < 2 && y > 20 && y < 236)
+                    let v: UInt8 = isInk ? 18 : 250
+                    let o = (y * scanW + x) * 3
+                    p[o] = v; p[o + 1] = v; p[o + 2] = v
+                }
+            }
+        }
+
+        let content = Data("""
+        q 72 0 0 72 40 700 cm /ImPhoto Do Q
+        q 256 0 0 256 40 380 cm /ImGfx Do Q
+        q 128 0 0 128 340 380 cm /ImScan Do Q
+        """.utf8)
+
+        let graph = PDFObjectGraph(
+            objects: [
+                1: .dict(["Type": .name("Catalog"), "Pages": .ref(2, 0)]),
+                2: .dict(["Type": .name("Pages"), "Kids": .array([.ref(3, 0)]), "Count": .int(1)]),
+                3: .dict([
+                    "Type": .name("Page"),
+                    "Parent": .ref(2, 0),
+                    "MediaBox": .array([.int(0), .int(0), .int(595), .int(842)]),
+                    "Resources": .dict(["XObject": .dict(["ImPhoto": .ref(5, 0), "ImGfx": .ref(6, 0), "ImScan": .ref(7, 0)])]),
+                    "Contents": .ref(4, 0),
+                ]),
+                4: .stream(dict: [:], data: content),
+                5: .stream(dict: ["Type": .name("XObject"), "Subtype": .name("Image"), "Width": .int(Int64(photoW)), "Height": .int(Int64(photoH)), "BitsPerComponent": .int(8), "ColorSpace": .name("DeviceRGB")], data: photoRGB),
+                6: .stream(dict: ["Type": .name("XObject"), "Subtype": .name("Image"), "Width": .int(Int64(gfxW)), "Height": .int(Int64(gfxH)), "BitsPerComponent": .int(8), "ColorSpace": .name("DeviceRGB")], data: gfxRGB),
+                7: .stream(dict: ["Type": .name("XObject"), "Subtype": .name("Image"), "Width": .int(Int64(scanW)), "Height": .int(Int64(scanH)), "BitsPerComponent": .int(8), "ColorSpace": .name("DeviceRGB")], data: scanRGB),
+            ],
+            trailer: ["Root": .ref(1, 0)]
+        )
+
+        let rawPDF = try graph.serialize(useObjectStreams: false)
+        let result = try PDFOptimizer.optimize(data: rawPDF, options: .forPreset(.balanced), generatePreviews: true)
+
+        #expect(result.report.imageReports.count == 3)
+        #expect(result.report.optimizedBytes < rawPDF.count / 10)
+        #expect(result.report.averageSSIM >= 0.96)
+
+        // Photo: 600 DPI -> downsampled to ~240 DPI and JPEG encoded
+        let photoRep = try #require(result.report.imageReports.first(where: { $0.originalWidth == 600 }))
+        #expect(photoRep.imageClass == .photo)
+        #expect((photoRep.effectiveDPI ?? 0) > 550 && (photoRep.effectiveDPI ?? 0) < 650)
+        #expect(photoRep.optimizedWidth < 300)
+        #expect(photoRep.optimizedCodec.contains("JPEG"))
+
+        // Graphic: kept LOSSLESS via 4-bit Indexed Flate (SSIM == 1.0, never JPEG!)
+        let gfxRep = try #require(result.report.imageReports.first(where: { $0.imageClass == .graphic }))
+        #expect(gfxRep.ssim == 1.0)
+        #expect(gfxRep.optimizedCodec.contains("Indexed"))
+
+        // Scan: classified monochromeScan & dramatically compressed
+        let scanRep = try #require(result.report.imageReports.first(where: { $0.imageClass == .monochromeScan }))
+        #expect(scanRep.optimizedBytes < scanRep.originalBytes / 10)
+
+        // Valid PDF output
+        let loaded = try #require(PDFDocument(data: result.data))
+        #expect(loaded.pageCount == 1)
+        #expect(!result.previewPairs.isEmpty)
+    }
+
+    @Test("PDFOptimizer Lagrangian target-size solver hits budget and reports impossible floor")
+    func testPDFOptimizerTargetSizeSolver() throws {
+        // Two rich photos: 800x600 on page 1 (large hero) and 800x600 on page 2 (small thumbnail)
+        func makePhotoData(seed: Int) -> Data {
+            let w = 800, h = 600
+            var d = Data(count: w * h * 3)
+            d.withUnsafeMutableBytes { buf in
+                let p = buf.bindMemory(to: UInt8.self)
+                for y in 0..<h {
+                    for x in 0..<w {
+                        let o = (y * w + x) * 3
+                        let v1 = Int(127.0 + 110.0 * sin(Double(x + seed * 31) * 0.05) * cos(Double(y) * 0.04))
+                        let v2 = Int(127.0 + 100.0 * cos(Double(x - y + seed * 17) * 0.03))
+                        let v3 = ((x * 13 + y * 29 + seed * 7) & 255)
+                        p[o] = UInt8(max(0, min(255, v1)))
+                        p[o + 1] = UInt8(max(0, min(255, v2)))
+                        p[o + 2] = UInt8(max(0, min(255, (v1 + v3) / 2)))
+                    }
+                }
+            }
+            return d
+        }
+
+        let p1Data = makePhotoData(seed: 1)
+        let p2Data = makePhotoData(seed: 2)
+        let c1 = Data("q 480 0 0 360 50 400 cm /Im1 Do Q\n".utf8)
+        let c2 = Data("q 140 0 0 105 50 600 cm /Im2 Do Q\n".utf8)
+
+        let graph = PDFObjectGraph(
+            objects: [
+                1: .dict(["Type": .name("Catalog"), "Pages": .ref(2, 0)]),
+                2: .dict(["Type": .name("Pages"), "Kids": .array([.ref(3, 0), .ref(4, 0)]), "Count": .int(2)]),
+                3: .dict(["Type": .name("Page"), "Parent": .ref(2, 0), "MediaBox": .array([.int(0), .int(0), .int(595), .int(842)]), "Resources": .dict(["XObject": .dict(["Im1": .ref(7, 0)])]), "Contents": .ref(5, 0)]),
+                4: .dict(["Type": .name("Page"), "Parent": .ref(2, 0), "MediaBox": .array([.int(0), .int(0), .int(595), .int(842)]), "Resources": .dict(["XObject": .dict(["Im2": .ref(8, 0)])]), "Contents": .ref(6, 0)]),
+                5: .stream(dict: [:], data: c1),
+                6: .stream(dict: [:], data: c2),
+                7: .stream(dict: ["Type": .name("XObject"), "Subtype": .name("Image"), "Width": .int(800), "Height": .int(600), "BitsPerComponent": .int(8), "ColorSpace": .name("DeviceRGB")], data: p1Data),
+                8: .stream(dict: ["Type": .name("XObject"), "Subtype": .name("Image"), "Width": .int(800), "Height": .int(600), "BitsPerComponent": .int(8), "ColorSpace": .name("DeviceRGB")], data: p2Data),
+            ],
+            trailer: ["Root": .ref(1, 0)]
+        )
+
+        let rawPDF = try graph.serialize(useObjectStreams: false)
+        #expect(rawPDF.count > 2_500_000)
+
+        // Realistic target: 120 KB
+        let targetBytes = 120 * 1024
+        let opt = try PDFOptimizer.optimize(
+            data: rawPDF,
+            options: .forPreset(.targetSize, targetSizeBytes: targetBytes),
+            generatePreviews: false
+        )
+        #expect(opt.report.targetSizeAchieved)
+        #expect(opt.report.optimizedBytes <= targetBytes)
+        #expect(opt.report.averageSSIM >= 0.90)
+        #expect(PDFDocument(data: opt.data)?.pageCount == 2)
+
+        // Impossible target: 500 bytes -> reports floor gracefully with warning
+        let impossible = try PDFOptimizer.optimize(
+            data: rawPDF,
+            options: .forPreset(.targetSize, targetSizeBytes: 500),
+            generatePreviews: false
+        )
+        #expect(!impossible.report.targetSizeAchieved)
+        #expect(impossible.report.warningMessage != nil)
+    }
+
+    @Test("SSIM metric distinguishes identical, slightly compressed, and inverted images")
+    func testSSIMSanity() {
+        let w = 64, h = 64
+        var ref = [UInt8](repeating: 255, count: w * h * 4)
+        var slight = [UInt8](repeating: 255, count: w * h * 4)
+        var inverted = [UInt8](repeating: 255, count: w * h * 4)
+        for y in 0..<h {
+            for x in 0..<w {
+                let o = (y * w + x) * 4
+                let v = UInt8((x * 3 + y * 2) & 255)
+                ref[o] = v; ref[o + 1] = v; ref[o + 2] = v
+                let sv = UInt8(max(0, min(255, Int(v) + ((x & 1) == 0 ? 3 : -3))))
+                slight[o] = sv; slight[o + 1] = sv; slight[o + 2] = sv
+                let iv = 255 &- v
+                inverted[o] = iv; inverted[o + 1] = iv; inverted[o + 2] = iv
+            }
+        }
+        let sIdentical = PDFImageAnalyzer.computeSSIM(refRGBA: ref, refW: w, refH: h, candRGBA: ref, candW: w, candH: h)
+        let sSlight = PDFImageAnalyzer.computeSSIM(refRGBA: ref, refW: w, refH: h, candRGBA: slight, candW: w, candH: h)
+        let sInverted = PDFImageAnalyzer.computeSSIM(refRGBA: ref, refW: w, refH: h, candRGBA: inverted, candW: w, candH: h)
+
+        #expect(abs(sIdentical - 1.0) < 0.0001)
+        #expect(sSlight > 0.85 && sSlight < 1.0)
+        #expect(sInverted < 0.30)
+        #expect(sSlight > sInverted + 0.5)
     }
 }

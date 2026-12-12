@@ -24,6 +24,8 @@ enum HeadlessCLI {
                                             Inspecte les pages, dimensions et textes éditables d'un fichier SVG ou PDF
               --convert <entrée> --output <sortie.pdf|svg|png> [--sign <nom>] [--stamp <approved|signed|stagePlot>]
                                             Convertit, signe ou annote un document SVG/PDF en ligne de commande
+              --optimize <entrée.pdf> --output <sortie.pdf> [--preset lossless|balanced|web|targetSize] [--target-size 5M] [--report json]
+                                            Allège un PDF par analyse d'images, déduplication et taille cible perceptuelle
             """,
             """
             \(AppVersion.current.cliLine) — Multi-page SVG & PDF vector editor (cie Adrien M)
@@ -35,7 +37,7 @@ enum HeadlessCLI {
               --version, -v                 Print version and exit
               --help, -h                    Print this help and exit
               --self-test                   Run end-to-end self-tests (SVG, PDF, text, signature, multi-page)
-              --snapshot <png> [--view <v>] Render offscreen window to PNG (single, multipage, grid, plot, about, help, shortcuts, settings, osc)
+              --snapshot <png> [--view <v>] Render offscreen window to PNG (single, multipage, grid, plot, optimize, about, help, shortcuts, settings, osc)
               --lang fr|en                  Force UI language for this run
 
             Domain flags:
@@ -43,6 +45,8 @@ enum HeadlessCLI {
                                             Inspect pages, dimensions, and editable text blocks of an SVG or PDF file
               --convert <input> --output <output.pdf|svg|png> [--sign <name>] [--stamp <approved|signed|stagePlot>]
                                             Convert, sign, or stamp an SVG/PDF document from the command line
+              --optimize <input.pdf> --output <output.pdf> [--preset lossless|balanced|web|targetSize] [--target-size 5M] [--report json]
+                                            Optimize a PDF using image analysis, deduplication, and perceptual target size
             """
         )
         print(help)
@@ -170,5 +174,88 @@ enum HeadlessCLI {
     private static func value(after flag: String, in args: [String]) -> String? {
         guard let idx = args.firstIndex(of: flag), idx + 1 < args.count else { return nil }
         return args[idx + 1]
+    }
+
+    static func runOptimizeAndExit(arguments: [String]) -> Never {
+        guard let inputPath = arguments.first(where: { !$0.hasPrefix("-") }),
+              let outputPath = value(after: "--output", in: arguments) ?? value(after: "-o", in: arguments) else {
+            fputs("error: --optimize requires <input.pdf> and --output <output.pdf>\n", stderr)
+            exit(1)
+        }
+        let presetStr = (value(after: "--preset", in: arguments) ?? "balanced").lowercased()
+        let targetStr = value(after: "--target-size", in: arguments)
+        let reportFmt = (value(after: "--report", in: arguments) ?? "txt").lowercased()
+
+        let parsedTargetBytes = targetStr.flatMap(parseByteSizeArgument)
+        let preset: PDFOptimizationPreset
+        if parsedTargetBytes != nil {
+            preset = .targetSize
+        } else {
+            switch presetStr {
+            case "lossless": preset = .lossless
+            case "web": preset = .web
+            case "targetsize", "target": preset = .targetSize
+            default: preset = .balanced
+            }
+        }
+        let options = PDFOptimizationOptions.forPreset(preset, targetSizeBytes: parsedTargetBytes)
+
+        let inURL = URL(fileURLWithPath: (inputPath as NSString).expandingTildeInPath)
+        let outURL = URL(fileURLWithPath: (outputPath as NSString).expandingTildeInPath)
+        do {
+            let inputData = try Data(contentsOf: inURL)
+            let result = try PDFOptimizer.optimize(data: inputData, options: options, generatePreviews: false)
+            try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try result.data.write(to: outURL, options: .atomic)
+
+            let r = result.report
+            if reportFmt == "json" {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                if let jsonData = try? encoder.encode(r) {
+                    print(String(decoding: jsonData, as: UTF8.self))
+                }
+            } else {
+                let before = PDFOptimizationReport.formatByteCount(r.originalBytes)
+                let after = PDFOptimizationReport.formatByteCount(r.optimizedBytes)
+                print(String(
+                    format: "Optimized %@ -> %@ (%@ -> %@, -%.1f%%, SSIM %.3f, %d images, %.2fs)",
+                    inURL.lastPathComponent, outURL.path, before, after,
+                    max(0, r.savingsPercent), r.averageSSIM, r.imageReports.count, r.elapsedSeconds
+                ))
+                if let warn = r.warningMessage {
+                    fputs("warning: \(warn)\n", stderr)
+                }
+            }
+            exit(0)
+        } catch {
+            fputs("error: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+    }
+
+    private static func parseByteSizeArgument(_ raw: String) -> Int? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !s.isEmpty else { return nil }
+        if s.hasSuffix("MB") || s.hasSuffix("MO") {
+            let num = Double(s.dropLast(2).replacingOccurrences(of: ",", with: ".")) ?? 0
+            return num > 0 ? Int(round(num * 1024 * 1024)) : nil
+        }
+        if s.hasSuffix("M") {
+            let num = Double(s.dropLast(1).replacingOccurrences(of: ",", with: ".")) ?? 0
+            return num > 0 ? Int(round(num * 1024 * 1024)) : nil
+        }
+        if s.hasSuffix("KB") || s.hasSuffix("KO") {
+            let num = Double(s.dropLast(2).replacingOccurrences(of: ",", with: ".")) ?? 0
+            return num > 0 ? Int(round(num * 1024)) : nil
+        }
+        if s.hasSuffix("K") {
+            let num = Double(s.dropLast(1).replacingOccurrences(of: ",", with: ".")) ?? 0
+            return num > 0 ? Int(round(num * 1024)) : nil
+        }
+        if let n = Double(s), n > 0 {
+            return Int(round(n))
+        }
+        return nil
     }
 }

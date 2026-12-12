@@ -3,7 +3,7 @@ import Foundation
 /// Version, build number, and build date reported by SimpleVector (status bar, About sheet, `--version`).
 /// Stamped into the bundle's `Info.plist` by `Scripts/bundle.sh`.
 struct AppVersion: Equatable, CustomStringConvertible, Sendable {
-    static let defaultVersion = "0.2.5"
+    static let defaultVersion = "0.3.0"
 
     let version: String
     let build: String?

@@ -955,6 +955,7 @@ final class VectorController {
                     "POST /v1/sign {\"page\":1,\"signer\":\"Direction Technique\",\"x\":420,\"y\":695,\"stamp\":\"approved\"}",
                     "POST /v1/page {\"format\":\"A4 Portrait\",\"duplicate\":false}",
                     "POST /v1/export {\"outputPath\":\"/tmp/out.pdf\",\"format\":\"pdf|svg|png\"}",
+                    "POST /v1/optimize {\"outputPath\":\"/tmp/out-light.pdf\",\"preset\":\"lossless|balanced|web|targetSize\",\"targetSizeMB\":5}",
                 ],
                 "oscAddresses": [
                     "/simplevector/page <1..N>",
@@ -1106,6 +1107,52 @@ final class VectorController {
             do {
                 try saveFile(to: url, format: fmt)
                 writeJSON(["ok": true, "outputPath": url.path])
+            } catch {
+                statusBox.set(400)
+                writeJSON(["ok": false, "error": error.localizedDescription])
+            }
+
+        case ("POST", "/v1/optimize"):
+            guard let outputPath = args["outputPath"] as? String, !outputPath.isEmpty else {
+                statusBox.set(400)
+                writeJSON(["ok": false, "error": "missing 'outputPath'"])
+                return
+            }
+            let presetRaw = (args["preset"] as? String)?.lowercased() ?? "balanced"
+            let targetBytes: Int?
+            if let mb = args["targetSizeMB"] as? Double, mb > 0 {
+                targetBytes = Int(round(mb * 1024 * 1024))
+            } else if let b = args["targetSizeBytes"] as? Int, b > 0 {
+                targetBytes = b
+            } else {
+                targetBytes = nil
+            }
+            let preset: PDFOptimizationPreset = targetBytes != nil ? .targetSize : (PDFOptimizationPreset(rawValue: presetRaw) ?? .balanced)
+            let options = PDFOptimizationOptions.forPreset(preset, targetSizeBytes: targetBytes)
+            do {
+                let sourceData: Data
+                if let inputPath = args["inputPath"] as? String, !inputPath.isEmpty {
+                    let inURL = URL(fileURLWithPath: (inputPath as NSString).expandingTildeInPath)
+                    sourceData = try Data(contentsOf: inURL)
+                } else {
+                    sourceData = try PDFCodec.exportPDF(document: document)
+                }
+                let opt = try PDFOptimizer.optimize(data: sourceData, options: options, generatePreviews: false)
+                let outURL = URL(fileURLWithPath: (outputPath as NSString).expandingTildeInPath)
+                try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try opt.data.write(to: outURL, options: .atomic)
+                let rep = opt.report
+                writeJSON([
+                    "ok": true,
+                    "outputPath": outURL.path,
+                    "originalBytes": rep.originalBytes,
+                    "optimizedBytes": rep.optimizedBytes,
+                    "savingsPercent": rep.savingsPercent,
+                    "averageSSIM": rep.averageSSIM,
+                    "imageCount": rep.imageReports.count,
+                    "targetSizeAchieved": rep.targetSizeAchieved,
+                    "warning": rep.warningMessage ?? "",
+                ])
             } catch {
                 statusBox.set(400)
                 writeJSON(["ok": false, "error": error.localizedDescription])

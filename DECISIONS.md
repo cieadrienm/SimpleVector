@@ -40,6 +40,11 @@ Journal des choix structurants : contexte, décision, ce qui a été écarté. T
   - **Décision** : `VectorController` s'initialise sur une page A4 Portrait vierge (`Sans titre`), toutes les entrées UI de démo sont retirées (`SyntheticDocument` est conservé uniquement pour `--self-test`), et `AppModel` maintient `recentURLs` (jusqu'à 12 fichiers existants, synchronisés avec `NSDocumentController.shared` et persistés dans `UserDefaults`).
   - **Écarté** : Pré-chargement d'un contrat PDF + plan SVG de démonstration au démarrage.
 
+- **D8 — Optimiseur PDF chirurgical natif sans dépendance (`PDFOptimizer`) avec analyse sémantique d'images et solveur de taille cible perceptuel (`SSIM` / Lagrange).**
+  - **Contexte** : Le filtre Quartz « Réduire la taille du fichier » d'Aperçu compresse aveuglément toutes les images en JPEG basse qualité, abîme les schémas/captures et les masques alpha, ignore le DPI effectif d'affichage et conserve les données privées Illustrator/Photoshop (`/PieceInfo`) ainsi que les flux dupliqués.
+  - **Décision** : Implémentation d'un parseur/sérialiseur de graphe d'objets PDF pur Swift (`PDFObjectGraph`, support `xref` + `/XRef` + `/ObjStm` + `zlib` niveau 9 + prédicteurs PNG), d'une passe structurelle sans perte (`PDFStructuralOptimizer` : retrait `/PieceInfo`/`/Thumb`, GC, déduplication SHA-256), d'un analyseur `CTM`/DPI + classifieur d'images `vImage` (`PDFImageAnalyzer` : photo, graphique/capture sans perte indexé 4/8 bits, scan N&B 1 bit/gris, faux RGB → DeviceGray, `/SMask` séparé) et d'un solveur de taille cible par frontière de Pareto + multiplicateur de Lagrange pondéré par l'aire visuelle et le score SSIM (`PDFTargetSizeSolver`). Conservation du CMYK en *Sans perte* / *Équilibré*, conversion sRGB en *Mail & Web* / *Taille cible*.
+  - **Écarté** : Dépendance externe à Ghostscript, `qpdf` ou `MuPDF` (contraire à G9 / zéro dépendance) ; rastérisation globale via `CGContext` qui détruirait les vecteurs, hyperliens et signets.
+
 ---
 
 ## Remis à plus tard

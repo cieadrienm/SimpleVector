@@ -142,6 +142,7 @@ final class AppModel {
 
     // Modal sheets
     var showExportSheet: Bool = false
+    var showOptimizePDFSheet: Bool = false
     var exportFormat: ExportFormat = .pdf
     var showNewPageSheet: Bool = false
     var showOSCGuide: Bool = false
@@ -190,7 +191,7 @@ final class AppModel {
     }
 
     var hasOpenSheet: Bool {
-        showExportSheet || showNewPageSheet || showOSCGuide || showShortcuts || showHelp || showAbout || showUpdater
+        showExportSheet || showOptimizePDFSheet || showNewPageSheet || showOSCGuide || showShortcuts || showHelp || showAbout || showUpdater
     }
 
     func toggleInspector() {
@@ -388,6 +389,55 @@ final class AppModel {
     static func copyToPasteboard(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    // MARK: - PDF Optimization Helpers
+
+    /// Returns the raw source PDF bytes directly if the document is an unmodified imported PDF,
+    /// or exports the edited/signed vector document to PDF first.
+    func sourcePDFDataForOptimization() throws -> Data {
+        let doc = controller.document
+        let isPureUnmodifiedPDF = doc.sourceFormat == .pdf
+            && !doc.pages.isEmpty
+            && doc.modifiedPDFTextCount == 0
+            && doc.pages.allSatisfy { page in
+                page.pdfPageData != nil
+                    && page.redactedPDFRects.isEmpty
+                    && page.elements.allSatisfy { el in
+                        if case .text(let t) = el.kind, t.isPDFExtracted { return true }
+                        return false
+                    }
+            }
+        if isPureUnmodifiedPDF, let raw = doc.pages.first?.pdfPageData {
+            return raw
+        }
+        return try PDFCodec.exportPDF(document: doc)
+    }
+
+    func saveOptimizedPDFPanel(data: Data) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        let baseTitle = controller.document.title.isEmpty ? "Document" : controller.document.title
+        panel.nameFieldStringValue = "\(baseTitle)-allege.pdf"
+        panel.canCreateDirectories = true
+        if let dir = controller.document.fileURL?.deletingLastPathComponent() {
+            panel.directoryURL = dir
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try data.write(to: url, options: .atomic)
+            recordRecentURL(url)
+            showOptimizePDFSheet = false
+            flash(L(
+                "PDF allégé enregistré (\(PDFOptimizationReport.formatByteCount(data.count)))",
+                "Optimized PDF saved (\(PDFOptimizationReport.formatByteCount(data.count)))"
+            ))
+        } catch {
+            alert = AlertItem(
+                title: L("Échec de l'enregistrement", "Save Failed"),
+                message: error.localizedDescription
+            )
+        }
     }
 
     // MARK: - Single-Key Canvas Shortcut Monitor (`Z`, `⇧Z`, `F`, Tools `V/T/S/P/R/O/L/K`, G58)

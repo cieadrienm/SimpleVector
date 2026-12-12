@@ -81,6 +81,20 @@ public let simpleVectorToolDefinitions: [[String: Any]] = [
         ],
     ],
     [
+        "name": "simplevector_optimize",
+        "description": "Optimizes and reduces PDF file size using structural cleanup, SHA-256 deduplication, content-aware image compression, and optional perceptual target-size solving.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "inputPath": ["type": "string", "description": "Optional source PDF path (uses current open document if omitted)"],
+                "outputPath": ["type": "string", "description": "Destination optimized .pdf path"],
+                "preset": ["type": "string", "enum": ["lossless", "balanced", "web", "targetSize"], "description": "Optimization preset"],
+                "targetSizeMB": ["type": "number", "description": "Optional target file size in megabytes"],
+            ],
+            "required": ["outputPath"],
+        ],
+    ],
+    [
         "name": "simplevector_snapshot",
         "description": "Captures the SimpleVector window as a PNG image ('single', 'multipage', or 'grid').",
         "inputSchema": [

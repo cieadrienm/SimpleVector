@@ -80,6 +80,11 @@ struct SimpleVectorApp: App {
                 model.showExportSheet = true
             }
             .keyboardShortcut("e", modifiers: [.command])
+
+            Button(L("Alléger / Optimiser le PDF…", "Optimize / Reduce PDF Size…")) {
+                model.showOptimizePDFSheet = true
+            }
+            .keyboardShortcut("e", modifiers: [.command, .option])
         }
 
         CommandGroup(replacing: .undoRedo) {
@@ -277,6 +282,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let index = args.firstIndex(of: "--convert") {
             headless = true
             HeadlessCLI.runConvertAndExit(arguments: Array(args[(index + 1)...]))
+        }
+        if let index = args.firstIndex(of: "--optimize") {
+            headless = true
+            HeadlessCLI.runOptimizeAndExit(arguments: Array(args[(index + 1)...]))
         }
         if let index = args.firstIndex(of: "--snapshot") {
             headless = true

@@ -3,6 +3,14 @@
 La version de SimpleVector vit à un seul endroit : `VERSION` dans `Scripts/bundle.sh` (G110).
 Correctif : `x.y.Z` ; fonction : `x.Y.0` ; rupture : `X.0.0`.
 
+## 0.3.0 — 2026-12-12
+
+- **Optimiseur PDF chirurgical natif (`PDFOptimizer`, `OptimizePDFSheet`, `⌥⌘E`, `--optimize`, `/v1/optimize`, `simplevector_optimize`)** :
+  - Parseur/sérialiseur de graphe d'objets PDF pur Swift (`PDFObjectGraph`) gérant `xref` classiques, flux `/XRef` et `/ObjStm` (PDF 1.5+), recompression `zlib` niveau 9 et prédicteurs PNG (`/Predictor 15`), sans altérer aucun vecteur, texte, lien ou signet.
+  - Passe structurelle sans perte (`PDFStructuralOptimizer`) : retrait `/PieceInfo` (Illustrator/Photoshop) et `/Thumb`, ramasse-miettes des objets orphelins et révisions incrémentales, déduplication SHA-256 des images/ICC/polices/Form XObjects.
+  - Analyse optique `CTM` → DPI effectif réel + classifieur d'images `vImage` (`PDFImageAnalyzer`, `PDFImageOptimizer`) : JPEG calibré par SSIM pour les photos, Flate indexé 4/8 bits sans perte pour les graphiques/captures, monochrome 1 bit / `DeviceGray` pour les scans N&B et faux RGB, traitement séparé des `/SMask` (suppression si 100 % opaque), conservation CMYK en *Sans perte* / *Équilibré* et conversion sRGB en *Mail & Web* / *Taille cible*.
+  - **Solveur de taille cible** (`PDFTargetSizeSolver`) par frontière de Pareto + multiplicateur de Lagrange sur SSIM pondéré par l'aire visuelle ; interface dédiée (`OptimizePDFSheet`) avec barre d'audit avant/après, presets, tableau par image et comparateur rideau Avant/Après ; exposition CLI (`--optimize`), HTTP (`POST /v1/optimize`) et MCP (`simplevector_optimize`).
+
 ## 0.2.5 — 2026-12-11
 
 - **Composition matricielle SVG complète, tolérance XML & hit-testing en rotation** (`SVGCodec`, `CanvasViewportView`) :

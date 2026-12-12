@@ -44,6 +44,13 @@ struct TopBar: View {
                 }
 
                 IconButton(
+                    symbol: "arrow.down.right.and.arrow.up.left.square",
+                    helpText: L("Alléger / Optimiser le PDF avec analyse d'images et taille cible (⌥⌘E)", "Optimize / Reduce PDF size with image analysis and target size (⌥⌘E)")
+                ) {
+                    model.showOptimizePDFSheet = true
+                }
+
+                IconButton(
                     symbol: "arrow.uturn.backward",
                     helpText: L("Annuler la dernière opération (⌘Z)", "Undo last operation (⌘Z)"),
                     disabled: !ctrl.history.canUndo

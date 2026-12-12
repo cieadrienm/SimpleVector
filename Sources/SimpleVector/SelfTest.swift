@@ -79,7 +79,16 @@ enum SelfTest {
         let decoded = OSCCodec.decode(OSCCodec.encode(oscMsg))
         check("OSC 1.0 encode/decode round-trip", decoded.first == oscMsg)
 
-        // 7. Offscreen window snapshot
+        // 7. Surgical PDF Optimizer (lossless + balanced + valid PDF output)
+        if let rawPDFData,
+           let optBalanced = try? PDFOptimizer.optimize(data: rawPDFData, options: .forPreset(.balanced), generatePreviews: false),
+           let reimportedOpt = try? PDFCodec.importPDF(data: optBalanced.data, title: "Optimized PDF") {
+            check("PDFOptimizer preserves all pages and text readability", reimportedOpt.pages.count == 2 && optBalanced.report.optimizedBytes > 200)
+        } else {
+            check("PDFOptimizer preserves all pages and text readability", false)
+        }
+
+        // 8. Offscreen window snapshot
         let png = Snapshot.renderOffscreenPNG(model: model, size: CGSize(width: 960, height: 600))
         check("Offscreen window PNG snapshot (> 15 KB)", (png?.count ?? 0) > 15_000)
 

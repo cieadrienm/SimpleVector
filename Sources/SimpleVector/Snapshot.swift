@@ -1,4 +1,5 @@
 import AppKit
+import SimpleVectorCore
 import SwiftUI
 
 /// Renders the SimpleVector window or sheets to a PNG without requiring screen access (G100, G101):
@@ -91,6 +92,10 @@ enum Snapshot {
             png = renderOffscreenPNG(model: model, size: CGSize(width: 1024, height: 680))
         case "osc":
             png = renderOffscreenPNG(OSCGuideSheet(model: model, close: {}), size: CGSize(width: 800, height: 530))
+        case "optimize":
+            let sampleData = (try? model.sourcePDFDataForOptimization()) ?? (try? SyntheticDocument.generateSampleRawPDFData()) ?? Data()
+            let initial = try? PDFOptimizer.optimize(data: sampleData, options: .forPreset(.balanced), generatePreviews: true)
+            png = renderOffscreenPNG(OptimizePDFSheet(model: model, initialResult: initial), size: CGSize(width: 920, height: 640))
         default:
             model.displayMode = .singlePage
             if let firstText = model.controller.currentPage.elements.first(where: \.hasModifiedPDFText) {

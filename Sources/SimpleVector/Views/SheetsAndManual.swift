@@ -54,6 +54,12 @@ struct ExportSheet: View {
                 Button(L("Annuler", "Cancel")) { model.showExportSheet = false }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
+                if model.exportFormat == .pdf {
+                    TextButton(title: L("Alléger le PDF…", "Optimize PDF…"), symbol: "arrow.down.right.and.arrow.up.left.square") {
+                        model.showExportSheet = false
+                        DispatchQueue.main.async { model.showOptimizePDFSheet = true }
+                    }
+                }
                 if model.exportFormat == .svg {
                     TextButton(title: L("Copier le code SVG", "Copy SVG Code"), symbol: "doc.on.doc") {
                         let svg = SVGCodec.exportSVG(document: doc)
